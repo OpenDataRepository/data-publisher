@@ -1199,6 +1199,13 @@ odr_download_file_by_name:
     requirements:
        datatype_id: '^[0-9]+$'
        file_name: '[a-zA-Z0-9\s\.-_]+'
+#odr_download_file_by_name_alt:
+#    path: /view/{datatype_id}/file_download_alt/{file_name}
+#    defaults: { _controller: ODR\AdminBundle\Controller\DisplayController::fileDownloadByNameAltAction }
+#    methods: [ GET ]
+#    requirements:
+#        datatype_id: '^[0-9]+$'
+#        file_name: '[a-zA-Z0-9\s\.-_]+'
 
 
 odr_image_download:

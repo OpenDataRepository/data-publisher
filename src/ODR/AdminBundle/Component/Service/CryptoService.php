@@ -339,10 +339,13 @@ class CryptoService
         if ( file_exists($local_filepath) )
             return $local_filepath;
 
+//        // Prevent any attempt to decrypt a file...theta has issues with repeated lock creations stacking to the point where they don't let a page load
+//        return '';
+
 
         // Otherwise, try to only allow one process to decrypt the file at a time
         $object_key = pathinfo($crypto_chunk_dir, PATHINFO_BASENAME);
-        $lockHandler = $this->lock_service->createLock($object_key.'_decryption');
+        $lockHandler = $this->lock_service->createLock($object_key.'_decryption', 10.0);
         if ( !$lockHandler->acquire() ) {
             // Another process is attempting to decrypt this file...block until it finishes
             $lockHandler->acquire(true);
@@ -373,7 +376,9 @@ class CryptoService
                 $decrypted_data = $this->crypto_adapter->decrypt($data, $key);
                 if ( $decrypted_data === false ) {
                     // Error encoutered while decrypting...delete any partially decrypted data
-                    fclose($handle);
+                    if ( !is_null($handle) && get_resource_type($handle) !== 'Unknown' )
+                        fclose($handle);
+
                     if ( file_exists($local_filepath) )
                         unlink($local_filepath);
 
@@ -385,8 +390,10 @@ class CryptoService
                 if ( is_null($handle) ) {
                     // Open the target file
                     $handle = fopen($local_filepath, "wb");
-                    if (!$handle)
+                    if (!$handle) {
+                        $lockHandler->release();
                         throw new ODRException('Unable to open "'.$local_filepath.'" for writing');
+                    }
                 }
 
                 fwrite($handle, (string) $decrypted_data);

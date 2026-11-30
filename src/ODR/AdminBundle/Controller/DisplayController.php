@@ -16,6 +16,7 @@
 namespace ODR\AdminBundle\Controller;
 
 
+use Psr\Log\LoggerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\Controller;
 
 // Entities
@@ -676,6 +677,11 @@ class DisplayController extends ODRCustomController
             $permissions_service = $this->permissions_management_service;
             /** @var StatisticsService $statistics_service */
             $statistics_service = $this->statistics_service;
+            /** @var LoggerInterface $logger */
+            $logger = $this->container->get('logger');
+
+            $start = microtime(true);
+            $logger->debug('start: '.$start);
 
             // Locate the file in the database
             /** @var File $file */
@@ -698,6 +704,7 @@ class DisplayController extends ODRCustomController
             // AND fm.publicDate != :non_public_date
             // AND f.deletedAt IS NULL AND fm.deletedAt IS NULL
             // print $query->getSql();exit();
+            $sql = $query->getSQL();
 
             $files = $query->getArrayResult();
             $em->getFilters()->enable('softdeleteable');
@@ -737,6 +744,7 @@ class DisplayController extends ODRCustomController
             }
             if ($output_file == null)
                 throw new ODRNotFoundException('File');
+
 
             /** @var File $file */
             $file = $em->getRepository('ODR\AdminBundle\Entity\File')->find($output_file['id']);;
@@ -824,6 +832,164 @@ class DisplayController extends ODRCustomController
 //            // If the file is non-public, then delete it off the server...despite technically being deleted prior to serving the download, it still works
 //            if ( !$file->isPublic() && file_exists($local_filepath) )
 //                unlink($local_filepath);
+
+            $end = microtime(true);
+            $logger->debug('end: '.$end);
+            $logger->debug('duration: '.($end-$start));
+
+            return $response;
+        }
+        catch (\Exception $e) {
+            // Usually this'll be called via the jQuery fileDownload plugin, and therefore need a json-format error
+            // But in the off-chance it's a direct link, then the error format needs to remain html
+            if ( $request->query->has('error_type') && $request->query->get('error_type') == 'json' )
+                $request->setRequestFormat('json');
+
+            $source = 0xeeaf3eef3;
+            if ($e instanceof ODRException)
+                throw new ODRException($e->getMessage(), $e->getStatusCode(), $e->getSourceCode($source), $e);
+            else
+                throw new ODRException($e->getMessage(), 500, $source, $e);
+        }
+    }
+
+    public function fileDownloadByNameAltAction($file_name, $datatype_id, Request $request) {
+        $return = [];
+        $return['r'] = 0;
+        $return['t'] = 'html';
+        $return['d'] = '';
+
+        try {
+            // ----------------------------------------
+            // Grab necessary objects
+            /** @var \Doctrine\ORM\EntityManager $em */
+            $em = $this->container->get('doctrine')->getManager();
+            $conn = $em->getConnection();
+
+            /** @var CryptoService $crypto_service */
+            $crypto_service = $this->crypto_service;
+            /** @var PermissionsManagementService $permissions_service */
+            $permissions_service = $this->permissions_management_service;
+            /** @var StatisticsService $statistics_service */
+            $statistics_service = $this->statistics_service;
+            /** @var LoggerInterface $logger */
+            $logger = $this->container->get('logger');
+
+            $start = microtime(true);
+            $logger->debug('alt start: '.$start);
+
+
+            $query =
+               'SELECT df.id AS df_id
+                FROM odr_data_type dt
+                LEFT JOIN odr_data_fields df ON (df.data_type_id = dt.id AND df.deletedAt IS NULL)
+                LEFT JOIN odr_data_fields_meta dfm ON (dfm.data_field_id = df.id AND dfm.deletedAt IS NULL)
+                WHERE df.data_type_id = :datatype_id AND dfm.field_type_id = 2
+                AND dt.deletedAt IS NULL';
+            $params = ['datatype_id' => $datatype_id];
+            $results = $conn->fetchAllAssociative($query, $params);
+
+            $df_list = [];
+            foreach ($results as $result)
+                $df_list[] = $result['df_id'];
+
+            if ( empty($df_list) )
+                throw new ODRNotFoundException('Datatype');
+
+            $df_list = implode(',', $df_list);
+
+            $query =
+                'SELECT dr.id AS dr_id, f.id AS file_id
+                FROM odr_file_meta fm
+                LEFT JOIN odr_file f ON (fm.file_id = f.id AND f.deletedAt IS NULL)
+                LEFT JOIN odr_data_record_fields drf ON (f.data_record_fields_id = drf.id AND drf.data_field_id IN (:df_list) AND drf.deletedAt IS NULL)
+                LEFT JOIN odr_data_record dr ON (drf.data_record_id = dr.id AND dr.deletedAt IS NULL)
+                WHERE fm.original_file_name LIKE :filename AND fm.public_date != "2200-01-01 00:00:00"
+                AND f.encrypt_key != ""
+                AND f.deletedAt IS NULL AND drf.deletedAt IS NULL AND dr.deletedAt IS NULL';
+            $params = [
+                'df_list' => $df_list,
+                'filename' => $file_name
+            ];
+            $results = $conn->fetchAllAssociative($query, $params);
+
+            $file_id = $datarecord_id = null;
+            foreach ($results as $result) {
+                $file_id = $result['file_id'];
+                $datarecord_id = $result['dr_id'];
+            }
+
+            if ( is_null($file_id) )
+                throw new ODRNotFoundException('File');
+
+
+            /** @var File $file */
+            $file = $em->getRepository('ODR\AdminBundle\Entity\File')->find($file_id);
+            if ($file == null)
+                throw new ODRNotFoundException('File');
+
+//            $datafield = $file->getDataField();
+//            if ($datafield->getDeletedAt() != null)
+//                throw new ODRNotFoundException('Datafield');
+//            $datarecord = $file->getDataRecord();
+//            if ($datarecord->getDeletedAt() != null)
+//                throw new ODRNotFoundException('Datarecord');
+//            $datatype = $datarecord->getDataType();
+//            if ($datatype->getDeletedAt() != null)
+//                throw new ODRNotFoundException('Datatype');
+//
+//            // Files that aren't done encrypting shouldn't be downloaded
+//            if ($file->getEncryptKey() === '')
+//                throw new ODRNotFoundException('File');
+
+
+            // ----------------------------------------
+            // First, ensure user is permitted to download
+            /** @var ODRUser $user */
+            $user = $this->container->get('security.token_storage')->getToken()?->getUser() ?? 'anon.';
+
+            if ( !$permissions_service->canViewFile($user, $file) )
+                throw new ODRForbiddenException();
+            // ----------------------------------------
+
+
+            // ----------------------------------------
+            // Ensure file exists before attempting to download it
+            $filename = 'File_'.$file_id.'.'.$file->getExt();
+//            if ( !$file->isPublic() )
+//                $filename = md5($file->getOriginalChecksum().'_'.$output_file['id'].'_'.$user->getId()).'.'.$file->getExt();
+
+            $local_filepath = realpath( $this->getParameter('odr_web_directory').'/'.$file->getUploadDir().'/'.$filename );
+            if (!$local_filepath) {
+                // If file doesn't exist, and user has permissions...just decrypt it directly?
+                // TODO - don't really like this, but downloading a file via table theme or interactive graph feature can't get at non-public files otherwise...
+                $local_filepath = $crypto_service->decryptFile($file->getId(), $filename);
+            }
+
+            if (!$local_filepath)
+                throw new FileNotFoundException($local_filepath);
+
+            // Log the download for statistics
+            $ip_address = $request->getClientIp();
+            $user_agent = $request->headers->get('User-Agent');
+            $statistics_service->logFileDownload(
+                $file_id,
+                $datatype_id,
+                $user,
+                $ip_address,
+                $user_agent,
+                $datarecord_id
+            );
+
+            $response = self::createDownloadResponse($file, $local_filepath);
+
+            // If the file is non-public, then delete it off the server...despite technically being deleted prior to serving the download, it still works
+            if ( !$file->isPublic() && file_exists($local_filepath) )
+                unlink($local_filepath);
+
+            $end = microtime(true);
+            $logger->debug('alt end: '.$end);
+            $logger->debug('alt duration: '.($end-$start));
 
             return $response;
         }
