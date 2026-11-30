@@ -78,6 +78,11 @@
             Records: <span id="ODRDatarecordList_{{ datatype.id }}_count">{{ datarecord_count }}</span>
         </div>
 
+        {# database uuid, for use with the API #}
+        <div>
+            UUID: <span id="ODRDatatype_{{ datatype.id }}_uuid" class="ODRDatatypeUUID">{{ datatype.unique_id }}</span>
+        </div>
+
         {# link to search this datatype #}
         <div>
         {% if datarecord_count == 0 %}
@@ -91,10 +96,8 @@
         {% endif %}
         </div>
 
-        {# link to view random record from this datatype #}
         <div>
             {% if datarecord_count == 0 %}
-                {# don't display link, nothing to view #}
             {% else %}
                 <a id="ODRDatarecordList_{{ datatype.id }}_random"
                    class="address"

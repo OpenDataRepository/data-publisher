@@ -619,16 +619,24 @@ class APIController extends ODRCustomController
 
 
     /**
-     * Renders and returns the json/XML version of the given Datatype.
+     * Renders and returns the json/XML version of the given Datatype, which may
+     * be a regular database or a master template -- a datatype's unique_id
+     * identifies exactly one of them either way.
+     *
+     * Reached by four equivalent routes: /search/database/{uuid},
+     * /template/{uuid}, /search/template/{uuid} and /master/{uuid}.
+     *
+     * Access: anonymous callers are allowed through by security.yml for the
+     * first three of those, and canViewDatatype() below still limits them to
+     * public datatypes.
      *
      * @param string $version
      * @param string $datatype_uuid
-     * @param string $type
      * @param Request $request
      *
      * @return Response
      */
-    public function getDatatypeExportAction($version, $datatype_uuid, $type, Request $request)
+    public function getDatatypeExportAction($version, $datatype_uuid, Request $request)
     {
         try {
             // ----------------------------------------
@@ -644,17 +652,11 @@ class APIController extends ODRCustomController
                 // ...but return the data as a download on request
                 $download_response = true;
 
-            // This action can list both regular databases and master templates
-            // It doesn't make sense to have both in the same output
-            // /api/v4/template/{datatype_uuid} now returns a datatype template
-            // /api/v4/master/{datatype_uuid} now returns a master datatype template
-            // previous API versions return master templates
-            $is_master_type = 0;
-            if ($type === 'master_template' && $version !== 'v4' && $version !== 'v5')
-                $is_master_type = 1;
-
-            // print $datatype_uuid . ' -- ' . $is_master_type; exit();
-            $is_master_type = 0;
+            // This action serves both regular databases and master templates; a
+            // datatype's unique_id identifies exactly one of them, so the uuid
+            // alone says which was asked for.  The routes that reach this action
+            // (/search/database, /template, /search/template, /master) are
+            // therefore aliases of each other.
 
             // ----------------------------------------
             /** @var \Doctrine\ORM\EntityManager $em */
@@ -671,8 +673,7 @@ class APIController extends ODRCustomController
             /** @var DataType $datatype */
             $datatype = $em->getRepository('ODR\AdminBundle\Entity\DataType')->findOneBy(
                 [
-                    'unique_id' => $datatype_uuid,
-                    'is_master_type' => $is_master_type
+                    'unique_id' => $datatype_uuid
                 ]
             );
             if ($datatype == null)
@@ -1120,10 +1121,11 @@ class APIController extends ODRCustomController
             }
 
             // If this datatype has a name field, make sure the query selects it for the JSON response
-            if (!empty($datatype->getNameFields())) {
-                foreach ($datatype->getNameFields() as $name_df) {
+            if ( !empty($datatype->getNameFields()) ) {
+                foreach ($datatype->getNameFields() as $dtsf) {
                     // Might as well use the sort service for this too, but it's slightly trickier
                     //  since there could be more than one field making up the name values
+                    $name_df = $dtsf->getDataField();
                     $values = $sort_service->sortDatarecordsByDatafield(
                         $name_df->getId(),
                         'asc',
@@ -4731,6 +4733,10 @@ class APIController extends ODRCustomController
             else if ( $typeclass === 'Boolean' ) {
                 $new_storage_entity->setValue( $field['selected'] );
             }
+            else if ( $typeclass === 'IntegerValue' && $field['value'] === '' ) {
+                // Match behavior of EntityMetaModifyService::updateStorageEntity()
+                $new_storage_entity->setValue(null);
+            }
             else {
                 $new_storage_entity->setValue( mb_scrub((string) $field['value']) );
             }
@@ -5318,6 +5324,49 @@ class APIController extends ODRCustomController
         }
         catch (\Exception $e) {
             $source = 0x517a7d01;
+            if ($e instanceof ODRException)
+                throw new ODRException($e->getMessage(), $e->getStatusCode(), $e->getSourceCode($source), $e);
+            else
+                throw new ODRException($e->getMessage(), 500, $source, $e);
+        }
+    }
+
+
+    /**
+     * Undeletes a datarecord via the API.
+     *
+     * @param string      $version
+     * @param string|null $datarecord_uuid
+     * @param Request     $request
+     * @return Response
+     */
+    public function undeleteDatarecordByUUIDAction($version, $datarecord_uuid, Request $request)
+    {
+        try {
+            /** @var ODRUser $logged_in_user */
+            $logged_in_user = $this->container->get('security.token_storage')->getToken()?->getUser();
+
+            if ( is_null($logged_in_user) || $logged_in_user === 'anon.' )
+                throw new ODRForbiddenException();
+            if ( $logged_in_user->getId() !== 1 && $logged_in_user->getId() !== 2 )
+                throw new ODRForbiddenException();
+
+            // Proceed with undeletion
+            /** @var EntityDeletionService $entity_deletion_service */
+            $entity_deletion_service = $this->entity_deletion_service;
+            $entity_deletion_service->undeleteDatarecord($logged_in_user, null, $datarecord_uuid);
+
+            $response = new Response('OK', 200);
+            $url = $this->generateUrl('odr_api_get_dataset_record', [
+                'version' => $version,
+                'record_uuid' => $datarecord_uuid,
+            ], false);
+            $response->headers->set('Location', $url);
+
+            return $this->redirect($url);
+        }
+        catch (\Exception $e) {
+            $source = 0x714b0b41;
             if ($e instanceof ODRException)
                 throw new ODRException($e->getMessage(), $e->getStatusCode(), $e->getSourceCode($source), $e);
             else
@@ -7351,10 +7400,11 @@ class APIController extends ODRCustomController
                 /** @var File $file */
                 $file = $obj;
 
-                // Only allow this action for files smaller than 5Mb?
+                // Only allow this action for files up to 125MB
+                $max_filesize_mb = 125;
                 $filesize = $file->getFilesize() / 1024 / 1024;
-                if ($filesize > 50)
-                    throw new ODRNotImplementedException('Currently not allowed to download files larger than 5Mb');
+                if ($filesize > $max_filesize_mb)
+                    throw new ODRNotImplementedException('Currently not allowed to download files larger than ' . $max_filesize_mb . 'MB');
 
                 // Ensure file exists on the server before attempting to serve it...
                 $filename = 'File_' . $file->getId() . '.' . $file->getExt();
@@ -8348,6 +8398,29 @@ class APIController extends ODRCustomController
 
 
     /**
+     * Returns how many units of work have been reported for a tracked job: the number of distinct
+     * random_keys in odr_tracked_csv_export.
+     *
+     * Distinct rather than rows: a background worker that loses its connection retries its
+     * worker/job POST with the same random_key, and that report must only count once.  Every other
+     * writer uses a unique key per row.
+     *
+     * @param EntityManager $em
+     * @param int $tracked_job_id
+     * @return int
+     */
+    private static function countTrackedJobProgress($em, $tracked_job_id)
+    {
+        $query = $em->createQuery(
+           'SELECT COUNT(DISTINCT tce.random_key)
+            FROM ODRAdminBundle:TrackedCSVExport AS tce
+            WHERE tce.trackedJob = :tracked_job_id'
+        )->setParameter('tracked_job_id', $tracked_job_id);
+
+        return intval($query->getSingleScalarResult());
+    }
+
+    /**
      * @param $version
      * @param Request $request
      * @return mixed
@@ -8386,14 +8459,7 @@ class APIController extends ODRCustomController
 
             if($tracked_job) {
                 // Update counts from TrackedCSVExport
-                /** @var TrackedCSVExport[] $tracked_csv_exports */
-                $tracked_csv_exports = $em
-                    ->getRepository('ODR\AdminBundle\Entity\TrackedCSVExport')
-                    ->findBy(
-                        ['trackedJob' => $tracked_job->getId()]
-                    );
-
-                $tracked_job->setCurrent(count($tracked_csv_exports));
+                $tracked_job->setCurrent( self::countTrackedJobProgress($em, $tracked_job->getId()) );
 
                 $em->persist($tracked_job);
                 $em->flush();
@@ -8414,19 +8480,14 @@ class APIController extends ODRCustomController
                     $worker_job->setTrackedJob($tracked_job);
                     $worker_job->setLineCount(1);
                     $worker_job->setJobOrder(0);
-                    $worker_job->setRandomKey('random_key_' . random_int(0,1000000));
+                    // Progress counts distinct random_keys, so each filler row needs its own
+                    $worker_job->setRandomKey('complete_' . bin2hex(random_bytes(11)));
                     $em->persist($worker_job);
                 }
                 $em->flush();
 
-                $tracked_csv_exports = $em
-                    ->getRepository('ODR\AdminBundle\Entity\TrackedCSVExport')
-                    ->findBy(
-                        ['trackedJob' => $tracked_job->getId()]
-                    );
-
                 // Update Count
-                $tracked_job->setCurrent(count($tracked_csv_exports));
+                $tracked_job->setCurrent( self::countTrackedJobProgress($em, $tracked_job->getId()) );
                 if($tracked_job->getCurrent() === $tracked_job->getTotal()) {
                     $tracked_job->setCompleted(new \DateTime());
                 }
@@ -8556,15 +8617,7 @@ class APIController extends ODRCustomController
 
             if($tracked_job && $full > 0) {
                 // Update counts from TrackedCSVExport
-                // Need to also load all the TrackedCSVExport entries of this job...
-                /** @var TrackedCSVExport[] $tracked_csv_exports */
-                $tracked_csv_exports = $em
-                    ->getRepository('ODR\AdminBundle\Entity\TrackedCSVExport')
-                    ->findBy(
-                    ['trackedJob' => $tracked_job->getId()]
-                );
-
-                $tracked_job->setCurrent(count($tracked_csv_exports));
+                $tracked_job->setCurrent( self::countTrackedJobProgress($em, $tracked_job->getId()) );
 
                 $em->persist($tracked_job);
                 $em->flush();
@@ -8749,71 +8802,6 @@ class APIController extends ODRCustomController
     }
 
     /**
-     * Reports whether the current request comes from a logged-in user.
-     * Used by cached static pages to decide whether to redirect the
-     * visitor to the dynamic version (which can show non-public data).
-     *
-     *   GET /api/v1/auth/status
-     *   200: { "logged_in": true|false }
-     *
-     * CORS: the cached static files are typically served from a
-     * different host than the dynamic backend (site_baseurl vs
-     * wordpress_site_baseurl in WP-integrated mode). We allow a
-     * credentialed cross-origin request from site_baseurl so the
-     * cached page can call back to check session state.
-     *
-     * @param string  $version
-     * @param Request $request
-     * @return Response
-     */
-    public function authStatusAction($version, Request $request)
-    {
-        $logged_in = false;
-        try {
-            $token = $this->container->get('security.token_storage')->getToken();
-            if ($token !== null) {
-                $user = $token->getUser();
-                $logged_in = is_object($user) && $user !== 'anon.';
-            }
-        } catch (\Exception $e) {
-            // Any failure → treat as anonymous; never error here, we want
-            // the cached page's redirect script to keep working silently.
-        }
-
-        $response = new JsonResponse(array('logged_in' => $logged_in));
-
-        // CORS: allow the cached-file origin (site_baseurl) to call us
-        // with credentials. We only allow that one origin, never `*`,
-        // because credentialed requests + wildcard origin is forbidden
-        // by the spec anyway.
-        $req_origin = $request->headers->get('Origin');
-        if ($req_origin) {
-            $allowed = self::normalizeOrigin($this->getParameter('site_baseurl'));
-            if ($allowed !== '' && self::normalizeOrigin($req_origin) === $allowed) {
-                $response->headers->set('Access-Control-Allow-Origin', $req_origin);
-                $response->headers->set('Access-Control-Allow-Credentials', 'true');
-                $response->headers->set('Vary', 'Origin');
-            }
-        }
-        return $response;
-    }
-
-    /**
-     * Strip protocol-relative `//` and trailing slashes; force https.
-     * Used to compare an incoming Origin header against a configured
-     * baseurl.
-     */
-    private static function normalizeOrigin($origin)
-    {
-        $origin = trim((string)$origin);
-        $origin = preg_replace('#^https?:#', '', $origin);
-        $origin = ltrim($origin, '/');
-        $origin = rtrim($origin, '/');
-        return $origin === '' ? '' : 'https://' . $origin;
-    }
-
-
-    /**
      * Enqueues every public, top-level record of the given dataset for
      * static-render. Returns the count of records queued.
      *
@@ -8931,8 +8919,18 @@ class APIController extends ODRCustomController
             $by_datatype = $static_render_service->listRenderedFilesByDatatype();
             $page_size = \ODR\AdminBundle\Component\Service\StaticRenderService::SITEMAP_MAX_URLS;
 
+            // The sitemaps.org schema only allows extension elements from another
+            //  namespace, and validates them with processContents="strict", so <odr:schema>
+            //  below is namespaced and xsi:schemaLocation points at both schemas.
+            $odr_ns = \ODR\AdminBundle\Component\Service\StaticRenderService::SITEMAP_EXTENSION_NAMESPACE;
+            $odr_xsd = \ODR\AdminBundle\Component\Service\StaticRenderService::SITEMAP_EXTENSION_SCHEMA_URL;
+
             $xml  = '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
-            $xml .= '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
+            $xml .= '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"' . "\n";
+            $xml .= '             xmlns:odr="'.$odr_ns.'"' . "\n";
+            $xml .= '             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"' . "\n";
+            $xml .= '             xsi:schemaLocation="http://www.sitemaps.org/schemas/sitemap/0.9 http://www.sitemaps.org/schemas/sitemap/0.9/siteindex.xsd'."\n";
+            $xml .= '                                 '.$odr_ns.' '.$odr_xsd.'">' . "\n";
             foreach ($by_datatype as $datatype_uuid => $files) {
                 $count = count($files);
                 $pages = max(1, (int)ceil($count / $page_size));
@@ -8947,7 +8945,7 @@ class APIController extends ODRCustomController
                         $static_render_service->getPublicSchemaUrlForDatatype($datatype_uuid),
                         ENT_QUOTES | ENT_XML1
                     );
-                    $schema_tag = "<schema>{$schema_loc}</schema>";
+                    $schema_tag = "<odr:schema>{$schema_loc}</odr:schema>";
                 }
 
                 for ($p = 1; $p <= $pages; $p++) {
@@ -8964,7 +8962,7 @@ class APIController extends ODRCustomController
                         ENT_QUOTES | ENT_XML1
                     );
                     $lastmod = gmdate('Y-m-d\TH:i:s\Z', $max_mtime);
-                    $xml .= "    <sitemap><loc>{$loc}</loc>{$schema_tag}<lastmod>{$lastmod}</lastmod></sitemap>\n";
+                    $xml .= "    <sitemap><loc>{$loc}</loc><lastmod>{$lastmod}</lastmod>{$schema_tag}</sitemap>\n";
                 }
             }
             $xml .= '</sitemapindex>' . "\n";
@@ -9019,8 +9017,17 @@ class APIController extends ODRCustomController
             // advertise it in the sitemap.
             $json_dir = dirname($files[0]['path']);
 
+            // See sitemapAction()...extension elements have to be namespaced, and come after
+            //  <lastmod> rather than before it
+            $odr_ns = \ODR\AdminBundle\Component\Service\StaticRenderService::SITEMAP_EXTENSION_NAMESPACE;
+            $odr_xsd = \ODR\AdminBundle\Component\Service\StaticRenderService::SITEMAP_EXTENSION_SCHEMA_URL;
+
             $xml  = '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
-            $xml .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
+            $xml .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"' . "\n";
+            $xml .= '        xmlns:odr="'.$odr_ns.'"' . "\n";
+            $xml .= '        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"' . "\n";
+            $xml .= '        xsi:schemaLocation="http://www.sitemaps.org/schemas/sitemap/0.9 http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd'."\n";
+            $xml .= '                            '.$odr_ns.' '.$odr_xsd.'">' . "\n";
             for ($i = $start; $i < $end; $i++) {
                 $f = $files[$i];
                 $loc = htmlspecialchars(
@@ -9028,19 +9035,21 @@ class APIController extends ODRCustomController
                     ENT_QUOTES | ENT_XML1
                 );
                 $lastmod = gmdate('Y-m-d\TH:i:s\Z', $f['mtime']);
-                $xml .= "    <url><loc>{$loc}</loc>";
+
                 // Only advertise the JSON sibling if it actually exists.
                 // The daemon writes it best-effort, so we don't want a
                 // dead URL when the API fetch failed or wasn't configured.
+                $json_tag = '';
                 $json_path = $json_dir . '/' . $f['record_uuid'] . '.json';
                 if (is_file($json_path)) {
                     $json_loc = htmlspecialchars(
                         $static_render_service->getPublicJsonUrlForFile($dataset_uuid, $f['record_uuid']),
                         ENT_QUOTES | ENT_XML1
                     );
-                    $xml .= "<json>{$json_loc}</json>";
+                    $json_tag = "<odr:json>{$json_loc}</odr:json>";
                 }
-                $xml .= "<lastmod>{$lastmod}</lastmod></url>\n";
+
+                $xml .= "    <url><loc>{$loc}</loc><lastmod>{$lastmod}</lastmod>{$json_tag}</url>\n";
             }
             $xml .= '</urlset>' . "\n";
 

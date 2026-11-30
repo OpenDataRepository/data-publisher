@@ -58,7 +58,6 @@ use Doctrine\ORM\EntityManager;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
-
 class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterface, MassEditTriggerEventInterface, TableResultsOverrideInterface
 {
 
@@ -78,8 +77,21 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
      * @param \Twig\Environment $templating
      * @param LoggerInterface $logger
      */
-    public function __construct(private readonly EntityManager $em, private readonly CryptoService $crypto_service, private readonly DatabaseInfoService $database_info_service, private readonly DatarecordInfoService $datarecord_info_service, private readonly EntityCreationService $entity_create_service, private readonly EntityMetaModifyService $entity_modify_service, private readonly LockService $lock_service, private readonly ODRUploadService $upload_service, private readonly XYZDataHelperService $xyzdata_helper_service, private readonly EventDispatcherInterface $event_dispatcher, private readonly \Twig\Environment $templating, private readonly LoggerInterface $logger)
-    {
+    public function __construct(
+        private readonly EntityManager $em,
+        private readonly CryptoService $crypto_service,
+        private readonly DatabaseInfoService $database_info_service,
+        private readonly DatarecordInfoService $datarecord_info_service,
+        private readonly EntityCreationService $entity_create_service,
+        private readonly EntityMetaModifyService $entity_modify_service,
+        private readonly LockService $lock_service,
+        private readonly ODRUploadService $upload_service,
+        private readonly XYZDataHelperService $xyzdata_helper_service,
+        private readonly EventDispatcherInterface $event_dispatcher,
+        private readonly \Twig\Environment $templating,
+        private readonly LoggerInterface $logger
+    ) {
+
     }
 
 
@@ -214,11 +226,13 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
                     case 'Chemistry Elements':
                     case 'Locality':
                     case 'Crystal Density':
+                    case 'Journal Year':
                         // These fields can't be edited, since they're from the CIF file
 
                     case 'Original CIF File Contents':
                         // This field can't be edited, since it's from the Original CIF file
 
+                    case 'Diffraction File Table':
                     case 'Diffraction Search Values':
                     case 'Wavelength':
                     case 'Radiation Element':
@@ -672,6 +686,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
 //                case 'Temperature':
 //                case 'Locality':
 //                case 'Crystal Density':
+//                case 'Journal Year':
 //                    break;
 
                 default:
@@ -768,6 +783,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
         foreach ($plugin_fields as $df_id => $rpf_df) {
             switch ( $rpf_df['rpf_name'] ) {
                 // These fields are derived from the DIF File
+                case 'Diffraction File Table':
                 case 'Diffraction Search Values':
 //                case 'Wavelength':    // these two are optional
 //                case 'Radiation Element':
@@ -1186,6 +1202,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
                         $file_values['Chemistry'] = '';
                         $file_values['Chemistry Elements'] = '';
                         $file_values['Crystal Density'] = '';
+                        $file_values['Journal Year'] = '';
                     }
 
                     // The cell parameter values should only get cleared when no other file exists
@@ -1221,6 +1238,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
                         'Chemistry Elements' => '',
                         'Locality' => '',
                         'Crystal Density' => '',
+                        'Journal Year' => '',
 
                         'Mineral' => '',
 
@@ -1252,6 +1270,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
                 }
                 else if ( $relevant_rpf_name === 'DIF File' ) {
                     // These fields should always get cleared when a DIF File is deleted
+                    $file_values['Diffraction File Table'] = '';
                     $file_values['Diffraction Search Values'] = '';
                     $file_values['Wavelength'] = '';
                     $file_values['Radiation Element'] = '';
@@ -1791,11 +1810,13 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
                 case 'Chemistry Elements':
                 case 'Locality':
                 case 'Crystal Density':
+                case 'Journal Year':
 
                 case 'Original CIF File':
                 case 'Original CIF File Contents':
 
                 case 'DIF File':
+                case 'Diffraction File Table':
                 case 'Diffraction Search Values':
                 case 'Wavelength':
                 case 'Radiation Element':
@@ -1920,7 +1941,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
                 // If either of these files are uploaded...
                 foreach ($file_values as $rpf_name => $df_value) {
                     // ...the DIF File remains authoritative for these fields...
-                    if ( $rpf_name === 'Diffraction Search Values'
+                    if ( $rpf_name === 'Diffraction File Table' || $rpf_name === 'Diffraction Search Values'
                         || $rpf_name === 'Wavelength' || $rpf_name === 'Radiation Element'
                     ) {
                         continue;
@@ -2704,6 +2725,13 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
         }
 
         // ----------------------------------------
+        // Journal Year...also optional
+        if ( isset($cif_data['_journal_year']) ) {
+            if ( ValidUtility::isValidShortVarchar($cif_data['_journal_year']) )
+                $file_values['Journal Year'] = $cif_data['_journal_year'];
+        }
+
+        // ----------------------------------------
         // Pressure and Temperature are optional, but ideally come from these entries...
         if ( isset($cif_data['_cell_measurement_temperature']) ) {
             $temp = $cif_data['_cell_measurement_temperature'];
@@ -2855,11 +2883,23 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
     private function readDIFFile($local_filepath)
     {
         // ----------------------------------------
-        // The relevant section of the DIF file has seven columns...2-THETA, INTENSITY, D-SPACING,
-        //  H, K, L, and Multiplicity...this regex extracts the first three columns, and discards
-        //  the remainder
-        $pattern = '/(?:\s+)([\d\.]+)(?:\s+)([\d\.]+)(?:\s+)([\d\.]+)(?:[^\n]+)/';
-        $diffraction_values = [];
+        // Bunch of different regexes on this file...
+
+        // ...the line with wavelength is a string followed by a decimal value
+        $wavelength_regex = '/\s+X-RAY WAVELENGTH:\s+([^\s]+)/';
+        // ...the line with cellparameters is a string followed by six decimal values
+        $cellparam_regex = '/\s+CELL PARAMETERS:\s+([\d\.]+)\s+([\d\.]+)\s+([\d\.]+)\s+([\d\.]+)\s+([\d\.]+)\s+([\d\.]+)/';
+        // ...the line with the space group is a string followed by another string
+        $space_group_regex = '/\s+SPACE GROUP:\s+([^\s]+)/';
+
+        // The DIF file is apparently not guaranteed to have the multiplicity column...
+        $has_multiplicity = false;
+        // ...so the useful table could have six or seven columns...2-THETA, INTENSITY, D-SPACING,
+        //  H, K, L, and optionally Multiplicity...sandwiched inbetween a variable number of spaces
+        $diffraction_regex = '/(?:[ \t]+)([0-9.]+)(?:[ \t]+)([0-9.]+)(?:[ \t]+)([0-9.]+)(?:[ \t]+)([0-9.-]+)(?:[ \t]+)([0-9.-]+)(?:[ \t]+)([0-9.-]+)(?:[ \t]+)?([0-9.]+)?(?:[ \t]+)?/';
+        $diffraction_table_lines = [];
+        $diffraction_search_values = [];
+
 
         // Also want to get the rest of the values from this file when possible, even if they're
         //  not likely to be used
@@ -2921,7 +2961,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
             }
             else if ( str_contains($line, 'X-RAY WAVELENGTH') ) {
                 $matches = [];
-                if ( preg_match('/\s+X-RAY WAVELENGTH:\s+([^\s]+)/', $line, $matches) === 1 ) {
+                if ( preg_match($wavelength_regex, $line, $matches) === 1 ) {
                     $file_values['Wavelength'] = $matches[1];
 
                     // If the file has a valid wavelength (which it should...)
@@ -2937,7 +2977,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
             }
             else if ( str_contains($line, 'CELL PARAMETERS:') ) {
                 $matches = [];
-                if ( preg_match('/\s+CELL PARAMETERS:\s+([\d\.]+)\s+([\d\.]+)\s+([\d\.]+)\s+([\d\.]+)\s+([\d\.]+)\s+([\d\.]+)/', $line, $matches) === 1 ) {
+                if ( preg_match($cellparam_regex, $line, $matches) === 1 ) {
                     if (ValidUtility::isValidShortVarchar($matches[1]))
                         $file_values['a'] = $matches[1];
                     if (ValidUtility::isValidShortVarchar($matches[2]))
@@ -2955,7 +2995,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
             else if ( str_contains($line, 'SPACE GROUP:') ) {
                 // Space Group are usually 5-12ish characters long, so they fit inside a ShortVarchar
                 $matches = [];
-                if ( preg_match('/\s+SPACE GROUP:\s+([^\s]+)/', $line, $matches) === 1 ) {
+                if ( preg_match($space_group_regex, $line, $matches) === 1 ) {
                     $sg = trim($matches[1]);
 
                     // For historical reasons, AMC files might have a '*' before the space group
@@ -3004,7 +3044,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
                 // TODO - I forget whether these values have to be normalized to GPa and K...
             }
 
-            if ( str_contains($line, 'INTENSITY') && str_contains($line, 'D-SPACING') ) {
+            if ( str_contains($line, '2-THETA') && str_contains($line, 'INTENSITY') && str_contains($line, 'D-SPACING') ) {
                 // This line needs to have at least two pieces in it
                 $header_line = $line_num;
             }
@@ -3014,20 +3054,45 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
                     break;
 
                 $matches = [];
-                $ret = preg_match($pattern, $line, $matches);
+                $ret = preg_match($diffraction_regex, $line, $matches);
                 if ( $ret === 1 ) {
                     $two_theta = $matches[1];
                     $intensity = $matches[2];
                     $d_spacing = $matches[3];
+                    $h = $matches[4];
+                    $k = $matches[5];
+                    $l = $matches[6];
 
+                    // The display table wants all six or seven columns
+                    $table_line = $two_theta."\t".$intensity."\t".$d_spacing."\t".$h."\t".$k."\t".$l;
+                    // The multiplicity column is not guaranteed to exist
+                    if ( isset($matches[7]) ) {
+                        $has_multiplicity = true;
+                        $table_line .= "\t".$matches[7];
+                    }
+                    $diffraction_table_lines[] = $table_line;
+
+                    // The search values only care about rows with an intensity above some value
                     if ( floatval($intensity) >= 4.0)
-                        $diffraction_values[] = '('.$d_spacing.','.$intensity.','.$two_theta.')';
+                        $diffraction_search_values[] = '('.$d_spacing.','.$intensity.','.$two_theta.')';
                 }
             }
         }
 
-        // Want all file contents in a single field
-        $file_values['Diffraction Search Values'] = implode("|", $diffraction_values);
+        // The display table uses a ParagraphText field...
+        $file_values['Diffraction File Table'] = implode("\n", $diffraction_table_lines);
+        if ( strlen($file_values['Diffraction File Table']) > 0) {
+            // ...the header line should only be prepended if there's actually data, otherwise records
+            //  with errors are impossible to find
+            $header_line = "2-THETA\tINTENSITY\tD-SPACING\tH\tK\tL";
+            if ( $has_multiplicity )
+                $header_line .= "\tMultiplicity";
+
+            $file_values['Diffraction File Table'] = $header_line."\n".$file_values['Diffraction File Table'];
+        }
+
+        // Each "point" for an XYZData field should be separated by the pipe character
+        $file_values['Diffraction Search Values'] = implode("|", $diffraction_search_values);
 
         // All data gathered, close the file and return the mapping array
         fclose($handle);
@@ -3317,11 +3382,13 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
         $chemistry_elements_df_id = $render_plugin_map['Chemistry Elements']['id'];
         $locality_df_id = $render_plugin_map['Locality']['id'];
         $density_df_id = $render_plugin_map['Crystal Density']['id'];
+        $journal_year_df_id = $render_plugin_map['Journal Year']['id'];
 
         $original_cif_file_df_id = $render_plugin_map['Original CIF File']['id'];
         $original_cif_file_contents_df_id = $render_plugin_map['Original CIF File Contents']['id'];
 
         $dif_file_df_id = $render_plugin_map['DIF File']['id'];
+        $diffraction_file_table_df_id = $render_plugin_map['Diffraction File Table']['id'];
         $diffraction_search_values_df_id = $render_plugin_map['Diffraction Search Values']['id'];
         $wavelength_df_id = $render_plugin_map['Wavelength']['id'];
         $radiation_element_df_id = $render_plugin_map['Radiation Element']['id'];
@@ -3336,6 +3403,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
             $amc_file_contents_short_df_id => [$amc_file_df_id],
             $cif_file_contents_df_id => [$cif_file_df_id],
             $original_cif_file_contents_df_id => [$original_cif_file_df_id],
+            $diffraction_file_table_df_id => [$dif_file_df_id],
             $diffraction_search_values_df_id => [$dif_file_df_id],
             $wavelength_df_id => [$dif_file_df_id],
             $radiation_element_df_id => [$dif_file_df_id],
@@ -3361,6 +3429,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
             $chemistry_elements_df_id => [$cif_file_df_id, $original_cif_file_df_id],
             $locality_df_id => [$cif_file_df_id, $original_cif_file_df_id],
             $density_df_id => [$cif_file_df_id, $original_cif_file_df_id],
+            $journal_year_df_id => [$cif_file_df_id, $original_cif_file_df_id],
         ];
     }
 

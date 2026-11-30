@@ -33,6 +33,7 @@ use ODR\AdminBundle\Exception\ODRForbiddenException;
 use ODR\AdminBundle\Exception\ODRNotFoundException;
 // Services
 use ODR\AdminBundle\Component\Service\DatabaseInfoService;
+use ODR\AdminBundle\Component\Service\RecaptchaService;
 use ODR\AdminBundle\Component\Service\DatarecordInfoService;
 use ODR\AdminBundle\Component\Service\ODRTabHelperService;
 use ODR\AdminBundle\Component\Service\PaginationHelperService;
@@ -250,7 +251,7 @@ class DefaultController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
 
             if ( $search_string !== '' ) {
                 $immediate_search_field = $target_datatype->getImmediateSearchField();
-                if ( empty($immediate_search_field) ) {
+                if ( is_null($immediate_search_field) ) {
                     // If no field is specified for this purpose, then splice the given value into
                     //  the 'general' search
                     $default_search_params['gen'] = $search_string;
@@ -258,8 +259,7 @@ class DefaultController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
                 else {
                     // ...otherwise, splice in the given value for that field.  This intentionally
                     //  overrides the field's value in the 'default search key', if it has one
-                    $df = $immediate_search_field[0];
-                    $default_search_params[ $df->getId() ] = $search_string;
+                    $default_search_params[ $immediate_search_field->getId() ] = $search_string;
                 }
             }
 
@@ -315,14 +315,13 @@ class DefaultController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
                     'background_image_id' => $background_image_id,
 
                     // datatype/datafields to search
-//                    'search_params' => array(),
+                    'search_params' => $default_search_params,
                     'target_datatype' => $target_datatype,
                     'sidebar_array' => $sidebar_array,
                     'inverse_dt_names' => $inverse_dt_names,
 
                     // defaults if needed
                     'search_key' => $default_search_key,
-                    'search_params' => $default_search_params,
                     'default_search_params' => $default_search_params,
 
                     // theme selection
@@ -359,6 +358,31 @@ class DefaultController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
 
 
     /**
+     * The tiny 404 used to refuse a search url.
+     *
+     * No template, no assets: these urls cost almost nothing to refuse, and the X-Robots-Tag
+     * works on clients that ignore the visible page.
+     *
+     * @return Response
+     */
+    private static function searchRefusedResponse()
+    {
+        $response = new Response(
+            '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            .'<title>404 Not Found</title></head>'
+            .'<body><h1>404 Not Found</h1>'
+            .'<p>This page is not available. <a href="/">Return to the homepage</a>.</p>'
+            .'</body></html>',
+            404
+        );
+        $response->headers->set('Content-Type', 'text/html; charset=utf-8');
+        $response->headers->set('X-Robots-Tag', 'noindex, nofollow');
+
+        return $response;
+    }
+
+
+    /**
      * Renders the base page for searching purposes
      *
      * @param String $search_slug   Which datatype to load a search page for.
@@ -371,6 +395,100 @@ class DefaultController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
     {
         $html = '';
         $is_wordpress_integrated = $this->getParameter('odr_wordpress_integrated');
+
+        // ----------------------------------------
+        // When a search string is given in the url (the route 'odr_search_immediate'), the page
+        //  runs that search as soon as it loads...which means bots were triggering a search for
+        //  every url they felt like guessing at.  This route is reserved for users that are
+        //  logged in, and eventually for anonymous users who have proven they're human.
+        // NOTE: search engine crawlers are NOT an exception here, verified or not.  No bot gets
+        //  to spend a search on a url it guessed at, so these urls aren't indexable.
+        //  CrawlerVerificationService still exists for anything else that needs to tell a real
+        //  crawler from a bot...it just doesn't apply to this route.
+        // NOTE: deliberately outside the try/catch below...that block prints the exception when
+        //  this instance is integrated with wordpress, and a 404 page is wanted here instead
+        if ( $search_string !== null && $search_string !== '' ) {
+            // NOTE: on wordpress-integrated instances, WPAutoLoginSubscriber has already stuffed
+            //  the wordpress user into the token storage by this point
+            $current_user = $this->container->get('security.token_storage')->getToken()?->getUser() ?? 'anon.';   // <-- will return 'anon.' when nobody is logged in
+            // The Apache gate (docs/server/bot-bans/apache/odr-gate.conf) already showed this
+            //  visitor a reCAPTCHA before ODR started, or recognised them as an approved crawler or
+            //  this server...challenging again would be a second reCAPTCHA for the same person.
+            //  Apache sets this variable, not the visitor; after the internal re-dispatch to
+            //  app.php it's called REDIRECT_odr_gate_via.
+            $apache_gate = (string)$request->server->get('odr_gate_via', $request->server->get('REDIRECT_odr_gate_via', ''));
+            $cleared_by_apache = in_array($apache_gate, array('passed', 'crawler', 'trusted'), true);
+
+            if ( $current_user === 'anon.' && !$cleared_by_apache ) {
+                /** @var RecaptchaService $recaptcha_service */
+                $recaptcha_service = $this->container->get('odr.recaptcha_service');
+
+                // NOTE: getClientIp() only believes a forwarding header when symfony is
+                //  configured to trust the proxy, so this can't be spoofed by sending one
+                $client_ip = $request->getClientIp();
+
+                // Only the hosts named in background_services/.env get a chance to prove
+                //  themselves...everything else (notably the wordpress-integrated sites, which
+                //  have their own gate in the astra child theme) is refused as before
+                if ( !$recaptcha_service->isEnabledForHost($request->getHost()) )
+                    return self::searchRefusedResponse();
+
+                // a verified search crawler, when that's switched on
+                if ( $recaptcha_service->isAllowedCrawler($client_ip) ) {
+                    // fall through to the search
+                }
+                else if ( $recaptcha_service->isBlocked($client_ip) ) {
+                    // failed recently...refusing costs nothing, which is the point
+                    return self::searchRefusedResponse();
+                }
+                else if ( $recaptcha_service->hasPassed($client_ip) ) {
+                    // fall through to the search
+                }
+                else {
+                    $passed = false;
+                    $failed = false;
+
+                    // NOTE: the route has no method requirement, so the challenge can post back
+                    //  to the same url
+                    if ( $request->request->has('odr_recaptcha') ) {
+                        $token = (string)$request->request->get('g-recaptcha-response', '');
+                        $verdict = $recaptcha_service->verify($token, $client_ip);
+
+                        if ( $verdict === true ) {
+                            $recaptcha_service->markPassed($client_ip);
+                            $passed = true;
+                        }
+                        else if ( $verdict === null ) {
+                            // couldn't reach google, or our own secret is wrong...don't punish
+                            //  the visitor for our problem, just ask again
+                            $failed = true;
+                        }
+                        else {
+                            $recaptcha_service->blockClient($client_ip);
+                            return self::searchRefusedResponse();
+                        }
+                    }
+
+                    if ( !$passed ) {
+                        $html = $this->renderView(
+                            '@ODROpenRepositorySearch/Default/recaptcha_challenge.html.twig',
+                            array(
+                                'search_string' => $search_string,
+                                'site_key' => $recaptcha_service->getSiteKey(),
+                                'form_action' => $request->getRequestUri(),
+                                'failed' => $failed,
+                            )
+                        );
+
+                        $response = new Response($html, 200);
+                        $response->headers->set('Content-Type', 'text/html; charset=utf-8');
+                        $response->headers->set('X-Robots-Tag', 'noindex, nofollow');
+                        $response->headers->set('Cache-Control', 'no-store, private');
+                        return $response;
+                    }
+                }
+            }
+        }
 
         try {
             /** @var \Doctrine\ORM\EntityManager $em */
@@ -528,7 +646,7 @@ class DefaultController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
 
             if ( $search_string !== '' ) {
                 $immediate_search_field = $target_datatype->getImmediateSearchField();
-                if ( empty($immediate_search_field) ) {
+                if ( is_null($immediate_search_field) ) {
                     // If no field is specified for this purpose, then splice the given value into
                     //  the 'general' search
                     $default_search_params['gen'] = $search_string;
@@ -536,8 +654,7 @@ class DefaultController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
                 else {
                     // ...otherwise, splice in the given value for that field.  This intentionally
                     //  overrides the field's value in the 'default search key', if it has one
-                    $df = $immediate_search_field[0];
-                    $default_search_params[ $df->getId() ] = $search_string;
+                    $default_search_params[ $immediate_search_field->getId() ] = $search_string;
                 }
             }
 
@@ -601,13 +718,13 @@ class DefaultController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
                         'background_image_id' => $background_image_id,
 
                         // datatype/datafields to search
+                        'search_params' => $default_search_params,
                         'target_datatype' => $target_datatype,
                         'sidebar_array' => $sidebar_array,
                         'inverse_dt_names' => $inverse_dt_names,
 
                         // defaults if needed
                         'search_key' => $default_search_key,
-                        'search_params' => $default_search_params,
                         'default_search_params' => $default_search_params,
 
                         // theme selection
@@ -642,13 +759,13 @@ class DefaultController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
                         'background_image_id' => $background_image_id,
 
                         // datatype/datafields to search
+                        'search_params' => $default_search_params,
                         'target_datatype' => $target_datatype,
                         'sidebar_array' => $sidebar_array,
                         'inverse_dt_names' => $inverse_dt_names,
 
                         // defaults if needed
                         'search_key' => $default_search_key,
-                        'search_params' => $default_search_params,
                         'default_search_params' => $default_search_params,
 
                         // theme selection
@@ -825,7 +942,7 @@ class DefaultController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
                 $default_search_key = $search_key_service->getDefaultSearchKeyForContext($datatype, StoredSearchKey::LINK_CONTEXT);
 
             $default_search_params = [];
-            if ($default_search_key !== '' )
+            if ($default_search_key !== '')
                 $default_search_params = $search_key_service->decodeSearchKey($default_search_key);
 
             // Convert the POST request into a search key and validate it
@@ -1081,7 +1198,7 @@ class DefaultController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
                 $datarecord_id = $grandparent_datarecord_list[0];
                 // ...but also send the search_theme_id and the search key so the search sidebar
                 //  doesn't disappear on users
-//                return $search_redirect_service->redirectToSingleDatarecord($datarecord_id, $search_theme_id, $search_key);
+//                return $search_redirect_service->redirectToSingleDatarecord($datarecord_id, $search_theme_id, $merged_search_key);
 
                 // ...actually, don't want to trigger a secondary redirect.  Apparently this particular
                 //  controller action actually does what's desired here, unlike everywhere else in ODR...
@@ -1091,7 +1208,7 @@ class DefaultController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
                     array(
                         'datarecord_id' => $datarecord_id,
                         'search_theme_id' => 0,
-                        'search_key' => $search_key,
+                        'search_key' => $merged_search_key,
                         'offset' => 0
                     )
                 );
@@ -1289,8 +1406,13 @@ class DefaultController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
             $grandparent_datarecord_list = $search_api_service->performSearch(
                 $datatype,
                 $search_key,
-                $user_permissions
-            );    // this only returns grandparent datarecord ids
+                $user_permissions,
+                false,   // only return top-level records
+                array(), // do not sort the results
+                array(),
+                false,   // do not search as super admin
+                true     // ...all just to ignore the searchable status of datafields
+            );
 
             // Load the cached versions of the first couple datarecords matching the search
             $dr_array = [];

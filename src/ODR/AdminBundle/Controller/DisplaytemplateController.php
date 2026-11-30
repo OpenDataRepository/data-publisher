@@ -1798,11 +1798,13 @@ class DisplaytemplateController extends ODRCustomController
                     $ancestor_datatype = $datatree->getAncestor();
                     $descendant_datatype = $datatree->getDescendant();
 
-                    foreach ($ancestor_datatype->getNameFields() as $display_order => $name_df) {
+                    foreach ($ancestor_datatype->getNameFields() as $display_order => $dtsf) {
+                        $name_df = $dtsf->getDataField();
                         if ( $name_df->getDataType()->getId() === $descendant_datatype->getId() )
                             $affects_namefield = true;
                     }
-                    foreach ($ancestor_datatype->getSortFields() as $display_order => $sort_df) {
+                    foreach ($ancestor_datatype->getSortFields() as $display_order => $dtsf) {
+                        $sort_df = $dtsf->getDataField();
                         if ( $sort_df->getDataType()->getId() === $descendant_datatype->getId() )
                             $affects_sortfield = true;
                     }
@@ -2088,11 +2090,13 @@ class DisplaytemplateController extends ODRCustomController
             $descendant_datatype = $datatree->getDescendant();
 
             $affects_special_field = false;
-            foreach ($ancestor_datatype->getNameFields() as $display_order => $name_df) {
+            foreach ($ancestor_datatype->getNameFields() as $display_order => $dtsf) {
+                $name_df = $dtsf->getDataField();
                 if ( $name_df->getDataType()->getId() === $descendant_datatype->getId() )
                     $affects_special_field = true;
             }
-            foreach ($ancestor_datatype->getSortFields() as $display_order => $sort_df) {
+            foreach ($ancestor_datatype->getSortFields() as $display_order => $dtsf) {
+                $sort_df = $dtsf->getDataField();
                 if ( $sort_df->getDataType()->getId() === $descendant_datatype->getId() )
                     $affects_special_field = true;
             }
@@ -4577,6 +4581,15 @@ if ($debug)
                 }
             }
 
+            // This entry should only exist when setting up default sort fields
+            $sort_directions = [];
+            if ( $purpose === 'sort' ) {
+                if ( !isset($post['sort_directions']) )
+                    throw new ODRBadRequestException();
+
+                $sort_directions = $post['sort_directions'];
+            }
+
 
             /** @var \Doctrine\ORM\EntityManager $em */
             $em = $this->container->get('doctrine')->getManager();
@@ -4653,6 +4666,11 @@ if ($debug)
                     throw new ODRBadRequestException('Illegal datafield '.$df_id);
             }
 
+            foreach ($sort_directions as $df_id => $dir) {
+                if ( !isset($seen_datafields[$df_id]) )
+                    throw new ODRBadRequestException('Illegal sort direction '.$df_id);
+            }
+
 
             // ----------------------------------------
             // Now that the given data is valid, load what's already in the database
@@ -4694,21 +4712,32 @@ if ($debug)
             $changes_made = false;
             foreach ($df_list as $df_id => $display_order) {
                 if ( !isset($entities[$df_id]) ) {
+                    // Determine whether the user wanted this field to sort 'desc' instead of 'asc'
+                    $sort_desc = 0;
+                    if ( $purpose === 'sort' && isset($sort_directions[$df_id]) && $sort_directions[$df_id] === 'desc' )
+                        $sort_desc = 1;
+
                     // ...this datafield is not already marked as a special field, so create a new
                     //  entry for it
-                    $dtsf = $entity_create_service->createDatatypeSpecialField($user, $datatype, $df_lookup[$df_id], $field_purpose, $display_order, true);    // don't flush immediately...
+                    $dtsf = $entity_create_service->createDatatypeSpecialField($user, $datatype, $df_lookup[$df_id], $field_purpose, $display_order, $sort_desc, true);    // don't flush immediately...
                     $changes_made = true;
 
                     // Don't need to deal with this entity later on
                     unset( $entities[$df_id] );
                 }
                 else {
+                    // Determine whether the user wanted this field to sort 'desc' instead of 'asc'
+                    $sort_desc = 0;
+                    if ( $purpose === 'sort' && isset($sort_directions[$df_id]) && $sort_directions[$df_id] === 'desc' )
+                        $sort_desc = 1;
+
                     // ...this datafield was already marked as a special field...
                     $dtsf = $entities[$df_id];
-                    if ( $display_order !== $dtsf->getDisplayOrder() ) {
+                    if ( $display_order !== $dtsf->getDisplayOrder() || $sort_desc !== $dtsf->getSortDesc() ) {
                         // ...so ensure it's in the correct order
                         $props = [
-                            'displayOrder' => $display_order
+                            'displayOrder' => $display_order,
+                            'sort_desc' => $sort_desc,
                         ];
                         $entity_modify_service->updateDatatypeSpecialField($user, $dtsf, $props, true);    // don't flush immediately...
                         $changes_made = true;
@@ -4903,7 +4932,16 @@ if ($debug)
             $datafields = $datafield_info_service->getDatafieldProperties($dt_array);
 
             foreach ($search_params as $key => $value) {
-                if ( isset($datafields[$key]) && $datafields[$key]['is_public'] === false ) {
+                // File/Image/Datetime/XYZData have extra stuff after the df_id...
+                $df_id = $key;
+                if ( strpos($key, '_') !== false ) {
+                    $pieces = explode('_', $key);
+                    // ...but they need to be differentiated from the datatype created/modified keys
+                    if ( is_numeric($pieces[0]) )
+                        $df_id = $pieces[0];
+                }
+
+                if ( isset($datafields[$df_id]) && $datafields[$df_id]['is_public'] === false ) {
                     $stored_search_keys[$current_stored_search_key_uuid]['has_non_public_fields'] = true;
                     break;
                 }
@@ -5031,15 +5069,18 @@ if ($debug)
             $is_wordpress_integrated = $this->getParameter('odr_wordpress_integrated');
             $search_key = $search_key_service->convertPOSTtoSearchKey($search_params, $is_wordpress_integrated);
 
+            // NOTE: intentionally not merging with the default search key here
+
             // Don't want to filter the search key here...it wouldn't do anything anyways...but
             //  should complain if it's too long
             if ( strlen($search_key) > intval($this->getParameter('search_key_char_limit')) )
                 throw new ODRBadRequestException('Search Key has too many criteria');
 
-            // If the search key isn't too excessively long, then make sure it's legal
+            // If the search key isn't excessively long, then make sure it's legal
             $search_params = $search_key_service->validateSearchKey($search_key);
             // Want to condense the search key into a more visual format
             $readable_search_key = $search_key_service->getReadableSearchKey($search_key);
+            $readable_search_key = str_replace(array('&','<','>',''), array('&amp;','&lt;','&gt;'), $readable_search_key);
 
             // Need to display a warning when the search key contains non-public fields, since it
             //  won't work properly with users that can't view said fields...
@@ -5050,7 +5091,17 @@ if ($debug)
             //  current user is a datatype admin, so the filtering done by that service is useless
             $contains_non_public_fields = false;
             foreach ($search_params as $key => $value) {
-                if ( isset($datafields[$key]) && $datafields[$key]['is_public'] === false ) {
+                // File/Image/Datetime/XYZData have extra stuff after the df_id...
+                $df_id = $key;
+                if ( strpos($key, '_') !== false ) {
+                    $pieces = explode('_', $key);
+                    // ...but they need to be differentiated from the datatype created/modified keys
+                    if ( is_numeric($pieces[0]) )
+                        $df_id = $pieces[0];
+                }
+
+                // If the datafield is non-public, then the user should be notified
+                if ( isset($datafields[$df_id]) && $datafields[$df_id]['is_public'] === false ) {
                     $contains_non_public_fields = true;
                     break;
                 }

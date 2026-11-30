@@ -1,3 +1,13 @@
+odr_auth_token:
+    path: /auth/token
+    defaults: { _controller: ODR\AdminBundle\Controller\DefaultController::authTokenAction, _format: json }
+    methods: [ POST ]
+
+odr_auth_status:
+    path: /auth/status
+    defaults: { _controller: ODR\AdminBundle\Controller\DefaultController::authStatusAction, _format: json }
+    methods: [ GET ]
+
 #-----------------------------------------
 # Basic routes
 odr_admin_homepage:
@@ -784,6 +794,11 @@ odr_record_delete:
         datarecord_id:  \d+
         is_link: 0|1
         search_key: '[a-zA-Z0-9\-\_]*'
+odr_record_undelete:
+    path:  /edit/undeletedatarecord/{datarecord_id}
+    defaults: { _controller: ODR\AdminBundle\Controller\EditController::undeletedatarecordAction }
+    requirements:
+        datarecord_id:  \d+
 
 odr_record_addchild:
     path:  /edit/addchilddatarecord/{datatype_id}/{parent_id}
@@ -1065,11 +1080,12 @@ odr_design_quicklink_datatype:
 
 
 odr_record_get_linked_datarecords:
-    path:  /edit/getlinkedrecords/{local_datarecord_id}/{context}
+    path:  /view/getlinkedrecords/{local_datarecord_id}/{context}
     defaults: { _controller: ODR\AdminBundle\Controller\LinkController::getlinkeddatarecordsAction }
     requirements:
         local_datarecord_id: \d+
         context: '|display|edit'
+
 
 odr_record_get_linkable_datarecords:
     path:  /edit/getlinkablerecords/{ancestor_datatype_id}/{descendant_datatype_id}/{local_datarecord_id}/{search_theme_id}/{search_key}
@@ -1211,17 +1227,15 @@ odr_start_zip_archive_download:
     requirements:
         grandparent_datarecord_id: \d+
 
-# Disabled: unauthenticated search-results file archiving (ported from develop a0ffd923)
-#odr_get_search_results_file_list:
-#    path:  /view/search_file_list/{search_key}
-#    defaults: { _controller: ODR\AdminBundle\Controller\DisplayController::listsearchresultfilesAction }
-#    requirements:
-#        search_key: '[a-zA-Z0-9\-\_]*'
-#
-#odr_start_search_results_archive_download:
-#    path:  /view/search_archive_build
-#    defaults: { _controller: ODR\AdminBundle\Controller\DisplayController::startsearchresultfilesdownloadAction }
-#    methods: [ POST ]
+odr_get_search_results_file_list:
+    path:  /view/search_file_list/{search_key}
+    defaults: { _controller: ODR\AdminBundle\Controller\DisplayController::listsearchresultfilesAction }
+    requirements:
+        search_key: '[a-zA-Z0-9\-\_]*'
+odr_start_search_results_archive_download:
+    path:  /view/search_archive_build
+    defaults: { _controller: ODR\AdminBundle\Controller\DisplayController::startsearchresultfilesdownloadAction }
+    methods: [ POST ]
 
 odr_download_zip_archive:
     path:  /view/zip_archive_download/{archive_filename}
@@ -1820,6 +1834,10 @@ odr_sort_shortresults:
     path:  /session/sortSearchResultsView
     defaults: { _controller: ODR\AdminBundle\Controller\SessionController::sortSearchResultsViewAction }
     methods: [ POST ]
+
+odr_override_disablesidebar:
+    path:  /session/toggle/override_disablesidebar
+    defaults: { _controller: ODR\AdminBundle\Controller\SessionController::overridedisablesidebarAction }
 
 #-----------------------------------------
 

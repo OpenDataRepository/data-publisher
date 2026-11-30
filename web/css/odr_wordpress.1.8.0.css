@@ -1777,6 +1777,11 @@ pre .support.value  {
     max-width: 500px;
 }
 
+/* the database uuid is long, so shrink it to keep it on one line */
+.ODRDatatypeUUID {
+    font-size: calc(1em - 4px);
+}
+
 .ODRHidden {
     display: none !important;
 }
@@ -3525,6 +3530,20 @@ a.ui-button:active,
     margin-top:10px;
 }
 
+/* The login box centres everything (#login_wrapper above), which suits the login form but turns
+   the password-reset pages into centred prose.  Left-align that text; the "Return to Login" link
+   sits outside this wrapper so it stays centred. */
+.ODRResettingBody {
+    text-align: left;
+}
+
+/* The reset form's error line is prose, so it reads left-aligned like the instruction above it,
+   even though the form controls themselves stay centred.  Scoped to this box so .ODRInputError
+   keeps its existing behaviour everywhere else in ODR. */
+#login_wrapper .ODRInputError {
+    text-align: left;
+}
+
 .ODROAuthProviderList {
     text-align: center;
     padding-bottom: 25px;
@@ -3737,7 +3756,15 @@ a.ui-button:active,
     white-space: nowrap;
     list-style-type: none;
 }
+.ODRMassDownloadForm_progress {
+    position: absolute;
+    margin: 0;
+    padding: 25px;
 
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+}
 
 
 
@@ -4973,7 +5000,34 @@ i {
     padding: 0;
 }
 
-.ODRChemistryElementsPlugin_div {
+.ODRChemistryPluginPreviewDiv {
+    cursor: pointer;
+    padding-left: 8px;
+    padding-right: 8px;
+    display: inline-block;
+}
+.ODRChemistryPluginPreview {
+    background-color: white;
+    border: 1px solid #EEEEFF;
+    padding: 5px;
+    position: absolute;
+    visibility: hidden;
+    /*max-width: 500px;*/
+    z-index: 999;
+    cursor: default;
+    top: 1.6em;
+    left: 0px;
+    box-shadow: rgba(0, 0, 0, 0.16) 0px 1px 4px;
+
+    color: #555;
+    line-height: 1.6em;
+    font-weight: normal;
+}
+.ODRChemistryPluginPreviewDiv:hover .ODRChemistryPluginPreview {
+    visibility: visible;
+}
+
+.ODRSearchSidebar_PluginInfoIcon {
     position: relative;
     float: right;
 
@@ -4982,7 +5036,7 @@ i {
     padding-right: 8px;
     display: inline-block;
 }
-.ODRChemistryElementsPlugin_info {
+.ODRSearchSidebar_PluginInfoSpan {
     background-color: white;
     border: 1px solid #EEEEFF;
     padding: 5px;
@@ -4998,13 +5052,17 @@ i {
     line-height: 1.6em;
     font-weight: normal;
 }
-.ODRChemistryElementsPlugin_div:hover + .ODRChemistryElementsPlugin_info, .ODRChemistryElementsPlugin_info:hover {
+.ODRSearchSidebar_PluginInfoIcon:hover + .ODRSearchSidebar_PluginInfoSpan, .ODRSearchSidebar_PluginInfoSpan:hover {
     visibility: visible;
 }
-
-.ODRChemistryElementsPlugin_info > p {
+.ODRSearchSidebar_PluginInfoSpan > p {
     margin-top: 0;
     margin-bottom: 15px;
+}
+
+.ODRSearchSidebar_InlineCheckbox {
+    display: inline-block !important;
+    padding-left: 10px;
 }
 
 .ODRCellparamPlugin_button {
@@ -5418,9 +5476,10 @@ span.ODRRenderPlugin_FileRenamer_config_item_name {
     cursor: default;
     padding-left: 5px;
 }
-input.ODRRenderPlugin_FileRenamer_config_item_name {
+input.ODRRenderPlugin_FileRenamer_config_item_name, input.ODRRenderPlugin_FileRenamer_length {
     background-color: #aaaaaa !important;
     color: white;
+    padding: 0.2em 0.3em !important;
 }
 
 /* CSVTable header should not wrap (ported from develop 20308a05, #271) */
@@ -5428,7 +5487,7 @@ table.ODRRenderPlugin_CSVTable thead th {
     text-wrap: nowrap;
 }
 
-.ODRRenderPlugin_FileRenamer_warn {
+.ODRRenderPlugin_FileRenamer_warn, .ODRRenderPlugin_FileRenamer_lengthwarn {
     color: red;
 }
 .ODRRenderPlugin_FileRenamer_hide_warn {
@@ -5690,7 +5749,7 @@ div.ODRRenderPlugin_CSVTable_wrapper div.dataTables_scrollBody {
     margin-top: 5px;
     margin-bottom: 5px;
 }
-.ODRRecordLinkInfo_toggle,.ODRRecordLinkInfo_modify {
+.ODRRecordLinkInfo_toggle, .ODRRecordLinkInfo_search, .ODRRecordLinkInfo_modify {
     padding: 0 3px;
 }
 .ODRRecordLinkInfo_list {
@@ -5865,4 +5924,33 @@ div.ODRRenderPlugin_CSVTable_wrapper div.dataTables_scrollBody {
 }
 .ODRReferencePlugin_lookupButton {
     margin-left: 5px !important;
+}
+
+.ODRReferencePluginDialog_header {
+    color: #555;
+}
+.ODRReferencePluginDialog_label {
+    text-align: left;
+
+    padding-left: 0.6em;
+    margin: 0.3em 0 0.1em;
+
+    font-size: 0.92em !important;
+    color: #7777EE;
+    font-weight: bold;
+}
+.ODRReferencePluginDialog_input, .ODRReferencePluginDialog_textarea {
+    padding: 2px 2px 4px 4px;
+    display: inline-block;
+    font-size: 0.96em;
+    box-shadow: none;
+    border: 1px solid rgba(184,232,250, 0.7);
+    border-radius: 2px;
+    /*background: #ECF7FB none;*/
+    -webkit-box-sizing: border-box;
+    -moz-box-sizing: border-box;
+    box-sizing: border-box;
+    -webkit-font-smoothing: antialiased;
+
+    resize: vertical;
 }

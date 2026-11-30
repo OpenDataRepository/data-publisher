@@ -31,7 +31,7 @@ odr_api_get_template_list:
 
 odr_api_get_datatype_single:
   path:  /api/{version}/search/database/{datatype_uuid}.{_format}
-  defaults: { _controller: ODR\AdminBundle\Controller\APIController::getDatatypeExportAction, type: 'databases', _format: json }
+  defaults: { _controller: ODR\AdminBundle\Controller\APIController::getDatatypeExportAction, _format: json }
   methods: [ GET ]
   requirements:
     version: 'v\d+'
@@ -60,7 +60,7 @@ odr_api_get_jsonld:
 #
 odr_api_get_master_template:
   path:  /api/{version}/master/{datatype_uuid}.{_format}
-  defaults: { _controller: ODR\AdminBundle\Controller\APIController::getDatatypeExportAction, type: 'master_template', _format: json }
+  defaults: { _controller: ODR\AdminBundle\Controller\APIController::getDatatypeExportAction, _format: json }
   methods: [ GET ]
   requirements:
     version: 'v\d+'
@@ -72,7 +72,7 @@ odr_api_get_master_template:
 #
 odr_api_get_dataset_template:
   path:  /api/{version}/template/{datatype_uuid}.{_format}
-  defaults: { _controller: ODR\AdminBundle\Controller\APIController::getDatatypeExportAction, type: 'master_template', _format: json }
+  defaults: { _controller: ODR\AdminBundle\Controller\APIController::getDatatypeExportAction, _format: json }
   methods: [ GET ]
   requirements:
     version: 'v\d+'
@@ -85,7 +85,7 @@ odr_api_get_dataset_template:
 #
 odr_api_get_template_single:
   path:  /api/{version}/search/template/{datatype_uuid}.{_format}
-  defaults: { _controller: ODR\AdminBundle\Controller\APIController::getDatatypeExportAction, type: 'master_template', _format: json }
+  defaults: { _controller: ODR\AdminBundle\Controller\APIController::getDatatypeExportAction, _format: json }
   methods: [ GET ]
   requirements:
     version: 'v\d+'
@@ -440,6 +440,14 @@ odr_api_delete_datarecord_single:
   requirements:
     version: 'v\d+'
     datarecord_uuid: '^[a-z0-9]+$'
+# Undelete a single datarecord
+odr_api_undelete_datarecord_single:
+  path:  /api/{version}/record/restore/{datarecord_uuid}
+  defaults: { _controller: ODR\AdminBundle\Controller\APIController::undeleteDatarecordByUUIDAction }
+  methods: [ POST ]
+  requirements:
+    version: 'v\d+'
+    datarecord_uuid: '^[a-z0-9]+$'
 
 # Delete a batch of datarecords. Body: { "user_email": "...", "record_uuids": ["uuid1", ...] }
 # Maximum 100 UUIDs per request; entire batch rejected if the caller lacks permission on any single
@@ -775,9 +783,3 @@ odr_sitemap_datatype_page:
     dataset_uuid: '^[a-z0-9]+$'
     page: '\d+'
 
-odr_api_auth_status:
-  path: /api/{version}/auth/status
-  defaults: { _controller: ODR\AdminBundle\Controller\APIController::authStatusAction, _format: json }
-  methods: [ GET ]
-  requirements:
-    version: 'v\d+'
