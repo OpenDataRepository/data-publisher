@@ -1053,7 +1053,7 @@ class DisplayController extends ODRCustomController
                 throw new ODRNotFoundException('Datatype');
 
             // Files that aren't done encrypting shouldn't be downloaded
-            if ($file->getEncryptKey() === '')
+            if ($file->getOriginalChecksum() === '')
                 throw new ODRNotFoundException('File');
 
 
@@ -1068,43 +1068,9 @@ class DisplayController extends ODRCustomController
 
 
             // ----------------------------------------
-//            // Ensure file exists before attempting to download it
-//            $filename = 'File_'.$file_id.'.'.$file->getExt();
-//            if ( !$file->isPublic() )
-//                $filename = md5($file->getOriginalChecksum().'_'.$file_id.'_'.$user->getId()).'.'.$file->getExt();
-//
-//            $local_filepath = realpath( $this->getParameter('odr_web_directory').'/'.$this->getParameter('odr_files_directory').'/'.$filename );
-//            if (!$local_filepath) {
-//                // If file doesn't exist, and user has permissions...just decrypt it directly?
-//                // TODO - don't really like this, but downloading a file via table theme or interactive graph feature can't get at non-public files otherwise...
-//                $local_filepath = $crypto_service->decryptFile($file->getId(), $filename);
-//            }
-
-//            if ( !$local_filepath)
-//                throw new FileNotFoundException($local_filepath);
-
-            // How to download the file depends on whether it's public or not...
-            $filename = 'File_'.$file->getId().'.'.$file->getExt();
-            $protected_filepath = $this->getParameter('odr.crypto.temp_folder').'/'.$filename;
-
-            // If the file still only exists in encrypted format, then fix that
-            if ( !file_exists($protected_filepath) )
-                $crypto_service->decryptFile($file->getId(), $filename);
-
-            // Where the file is downloaded from depends on its public status...
-            if ( !$file->isPublic() ) {
-                // If the file isn't public, then stream a download from the non-web-accessible directory
-                $response = self::createDownloadResponse($file, $protected_filepath);
-            }
-            else {
-                // If the file is public, then might as well ensure the symlink exists
-                $accessible_filepath = $this->getParameter('odr_web_directory').$this->getParameter('odr_files_directory').'/'.$filename;
-                if ( !file_exists($accessible_filepath) )
-                    symlink($protected_filepath, $accessible_filepath);
-
-                // Afterwards, stream a download from the web-accessible directory
-                $response = self::createDownloadResponse($file, $accessible_filepath);
-            }
+            // Ensure the file exists before attempting to download it
+            $filepath = $crypto_service->getFileDownloadPath($file);
+            $response = self::createDownloadResponse($file, $filepath);
 
             // Log the download for statistics
             $ip_address = $request->getClientIp();
@@ -1117,12 +1083,6 @@ class DisplayController extends ODRCustomController
                 $user_agent,
                 $datarecord->getId()
             );
-
-//            $response = self::createDownloadResponse($file, $local_filepath);
-
-            // If the file is non-public, then delete it off the server...despite technically being deleted prior to serving the download, it still works
-//            if ( !$file->isPublic() && file_exists($local_filepath) )
-//                unlink($local_filepath);
 
             return $response;
         }
@@ -1259,7 +1219,7 @@ class DisplayController extends ODRCustomController
                 throw new ODRNotFoundException('Datatype');
 
             // Images that aren't done encrypting shouldn't be downloaded
-            if ($image->getEncryptKey() == '')
+            if ($image->getOriginalChecksum() == '')
                 throw new ODRNotFoundException('Image');
 
 
@@ -1272,142 +1232,8 @@ class DisplayController extends ODRCustomController
                 throw new ODRForbiddenException();
             // ----------------------------------------
 
-
-            // print microtime(true) - $start . "<br />";
-
-            // Ensure file exists before attempting to download it
-//            $filename = 'Image_'.$image->getId().'.'.$image->getExt();
-//            if ( !$image->isPublic() ) {
-//                // If image isn't public, then it needs to have this filename instead...
-//                $filename = md5($image->getOriginalChecksum().'_'.$image->getId().'_'.$user->getId()).'.'.$image->getExt();
-//
-////                // Ensure the image exists in decrypted format
-////                $image_path = realpath( $this->getParameter('odr_web_directory').'/'.$filename );     // realpath() returns false if file does not exist
-////                if ( !$image->isPublic() || !$image_path )
-//                    $image_path = $crypto_service->decryptImage($image->getId(), $filename);
-//
-//                $handle = fopen($image_path, 'r');
-//                if ($handle === false)
-//                    throw new FileNotFoundException($image_path);
-//
-//                // Log the download for statistics
-//                $ip_address = $request->getClientIp();
-//                $user_agent = $request->headers->get('User-Agent');
-//                $statistics_service->logFileDownload(
-//                    $image->getId(),
-//                    $datatype->getId(),
-//                    $user,
-//                    $ip_address,
-//                    $user_agent,
-//                    $datarecord->getId()
-//                );
-//
-//                // Have to send image headers first...
-//                $response = new Response();
-//                $response->setPrivate();
-//                switch ( strtolower($image->getExt()) ) {
-//                    case 'gif':
-//                        $response->headers->set('Content-Type', 'image/gif');
-//                        break;
-//                    case 'png':
-//                        $response->headers->set('Content-Type', 'image/png');
-//                        break;
-//                    case 'jpg':
-//                    case 'jpeg':
-//                        $response->headers->set('Content-Type', 'image/jpeg');
-//                        break;
-//                }
-//
-//                // Attach the image's original name to the headers...
-//                $display_filename = $image->getOriginalFileName();
-//                if ($display_filename == null)
-//                    $display_filename = 'Image_'.$image->getId().'.'.$image->getExt();
-//                $response->headers->set('Content-Disposition', 'inline; filename="'.$display_filename.'";');
-//
-//                $response->sendHeaders();
-//
-//                // After headers are sent, send the image itself
-//                $im = null;
-//                switch ( strtolower($image->getExt()) ) {
-//                    case 'gif':
-//                        $im = imagecreatefromgif($image_path);
-//                        imagegif($im);
-//                        break;
-//                    case 'png':
-//                        $im = imagecreatefrompng($image_path);
-//                        imagepng($im);
-//                        break;
-//                    case 'jpg':
-//                    case 'jpeg':
-//                        $im = imagecreatefromjpeg($image_path);
-//                        imagejpeg($im);
-//                        break;
-//                }
-//                imagedestroy($im);
-//
-//                fclose($handle);
-//
-//                // If the image isn't public, delete the decrypted version so it can't be accessed without going through symfony
-//                if ( !$image->isPublic() )
-//                    unlink($image_path);
-//
-//                // Return the previously created response
-//                return $response;
-//            }
-//            else {
-////                // If image is public but doesn't exist, decrypt now
-////                $image_path = realpath( $this->getParameter('odr_web_directory').'/'.$filename );     // realpath() returns false if file does not exist
-////                if ( !$image_path )
-//                    $image_path = $crypto_service->decryptImage($image->getId(), $filename);
-//
-//                // Log the download for statistics
-//                $ip_address = $request->getClientIp();
-//                $user_agent = $request->headers->get('User-Agent');
-//                $statistics_service->logFileDownload(
-//                    $image->getId(),
-//                    $datatype->getId(),
-//                    $user,
-//                    $ip_address,
-//                    $user_agent,
-//                    $datarecord->getId()
-//                );
-//
-//                // print microtime(true) - $start . "<br />";
-//                $url = $this->getParameter('site_baseurl').'/'.$this->getParameter('odr_images_directory').'/'.$filename;
-//                // print microtime(true) - $start . "<br />";exit();
-//
-//                // $response = new Response($url);
-//                // $response->headers->set('Content-Type', 'text/html');
-//                //return $response;
-//                return $this->redirect($url, 301);
-//            }
-
-            // How to download the image depends on whether it's public or not...
-            $filename = 'Image_'.$image->getId().'.'.$image->getExt();
-            $protected_filepath = $this->getParameter('odr.crypto.temp_folder').'/'.$filename;
-
-            // If the image still only exists in encrypted format, then fix that
-            if ( !file_exists($protected_filepath) )
-                $crypto_service->decryptImage($image->getId(), $filename);
-
-            // Where the image is downloaded from depends on its public status...
-            if ( !$image->isPublic() ) {
-                // If the image isn't public, then stream a download from the non-web-accessible directory
-                $response = self::createDownloadResponse($image, $protected_filepath);
-            }
-            else {
-                // If the image is public, then might as well ensure the symlink exists
-                $accessible_filepath = $this->getParameter('odr_web_directory').$this->getParameter('odr_images_directory').'/'.$filename;
-                if ( !file_exists($accessible_filepath) )
-                    symlink($protected_filepath, $accessible_filepath);
-
-                // ...do not redirect to the image in the web-accessible directory
-//                $filepath = $this->getParameter('odr_images_directory').'/'.$filename;
-//                return $this->redirect($filepath, 301);
-
-                // ...instead, display the image in the browser
-                $response = self::createDownloadResponse($image, $accessible_filepath);
-            }
+            // Ensure the file exists before attempting to download it
+            $filepath = $crypto_service->getImageDownloadPath($image);
 
             // Log the download for statistics
             $ip_address = $request->getClientIp();
@@ -1421,7 +1247,18 @@ class DisplayController extends ODRCustomController
                 $datarecord->getId()
             );
 
-            return $response;
+            if ( $image->isPublic() ) {
+                $baseurl = $this->getParameter('site_baseurl');
+                if ( $this->getParameter('odr_wordpress_integrated') )
+                    $baseurl = $this->getParameter('wordpress_site_baseurl');
+
+                $url = $baseurl.$this->getParameter('odr_images_directory').'/'.$image->getLocalFileName();
+                return $this->redirect($url, 301);
+            }
+            else {
+                $response = self::createDownloadResponse($image, $filepath);
+                return $response;
+            }
         }
         catch (\Exception $e) {
             $source = 0xc2fbf062;

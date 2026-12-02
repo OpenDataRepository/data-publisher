@@ -684,6 +684,16 @@ class Image
             return true;
     }
 
+    /**
+     * Get Filename
+     *
+     * @return string
+     */
+    public function getFilename()
+    {
+        return 'Image_'.$this->unique_id.'.'.$this->ext;
+    }
+
     /*
      * ----------------------------------------
      * ----------------------------------------

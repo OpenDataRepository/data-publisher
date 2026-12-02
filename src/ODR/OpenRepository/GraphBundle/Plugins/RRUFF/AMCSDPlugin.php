@@ -45,7 +45,7 @@ use ODR\AdminBundle\Component\Service\DatarecordInfoService;
 use ODR\AdminBundle\Component\Service\EntityCreationService;
 use ODR\AdminBundle\Component\Service\EntityMetaModifyService;
 use ODR\AdminBundle\Component\Service\LockService;
-use ODR\AdminBundle\Component\Service\ODRUploadService;
+use ODR\AdminBundle\Component\Service\ODRFileService;
 use ODR\AdminBundle\Component\Service\XYZDataHelperService;
 use ODR\AdminBundle\Component\Utility\ValidUtility;
 use ODR\OpenRepository\GraphBundle\Plugins\CrystallographyDef;
@@ -71,7 +71,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
      * @param EntityCreationService $entity_create_service
      * @param EntityMetaModifyService $entity_modify_service
      * @param LockService $lock_service
-     * @param ODRUploadService $upload_service
+     * @param ODRFileService $odr_file_service
      * @param XYZDataHelperService $xyzdata_helper_service
      * @param EventDispatcherInterface $event_dispatcher
      * @param \Twig\Environment $templating
@@ -85,7 +85,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
         private readonly EntityCreationService $entity_create_service,
         private readonly EntityMetaModifyService $entity_modify_service,
         private readonly LockService $lock_service,
-        private readonly ODRUploadService $upload_service,
+        private readonly ODRFileService $odr_file_service,
         private readonly XYZDataHelperService $xyzdata_helper_service,
         private readonly EventDispatcherInterface $event_dispatcher,
         private readonly \Twig\Environment $templating,

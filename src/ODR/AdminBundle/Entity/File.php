@@ -564,6 +564,16 @@ class File
             return true;
     }
 
+    /**
+     * Get Filename
+     *
+     * @return string
+     */
+    public function getFilename()
+    {
+        return 'File_'.$this->unique_id.'.'.$this->ext;
+    }
+
     /*
      * ----------------------------------------
      * ----------------------------------------

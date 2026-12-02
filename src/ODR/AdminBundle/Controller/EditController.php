@@ -67,9 +67,9 @@ use ODR\AdminBundle\Component\Service\DatatreeInfoService;
 use ODR\AdminBundle\Component\Service\EntityCreationService;
 use ODR\AdminBundle\Component\Service\EntityDeletionService;
 use ODR\AdminBundle\Component\Service\EntityMetaModifyService;
+use ODR\AdminBundle\Component\Service\ODRFileService;
 use ODR\AdminBundle\Component\Service\ODRRenderService;
 use ODR\AdminBundle\Component\Service\ODRTabHelperService;
-use ODR\AdminBundle\Component\Service\ODRUploadService;
 use ODR\AdminBundle\Component\Service\PaginationHelperService;
 use ODR\AdminBundle\Component\Service\PermissionsManagementService;
 use ODR\AdminBundle\Component\Service\SortService;
@@ -88,7 +88,6 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Form\FormError;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Routing\Router;
-
 
 class EditController extends ODRCustomController
 {
@@ -113,7 +112,7 @@ class EditController extends ODRCustomController
         private readonly PaginationHelperService $pagination_helper_service,
         private readonly SortService $sort_service,
         private readonly TrackedJobService $tracked_job_service,
-        private readonly ODRUploadService $upload_service,
+        private readonly ODRFileService $odr_file_service,
         private readonly XYZDataHelperService $xyzdata_helper_service
     ) {
         parent::__construct($clone_theme_service, $database_info_service, $datarecord_info_service, $datatree_info_service, $entity_meta_modify_service, $render_service, $tab_helper_service, $permissions_management_service, $table_theme_helper_service, $theme_info_service, $search_service, $search_key_service);
@@ -677,8 +676,8 @@ class EditController extends ODRCustomController
             if ($datatype->getDeletedAt() != null)
                 throw new ODRNotFoundException('Datatype');
 
-            // Files that aren't done encrypting shouldn't be modified
-            if ($file->getEncryptKey() === '')
+            // Files that aren't done uploading shouldn't be modified
+            if ($file->getOriginalChecksum() === '')
                 throw new ODRNotFoundException('File');
 
 
@@ -813,8 +812,8 @@ class EditController extends ODRCustomController
             if ($datatype->getDeletedAt() != null)
                 throw new ODRNotFoundException('Datatype');
 
-            // Images that aren't done encrypting shouldn't be modified
-            if ($image->getEncryptKey() == '')
+            // Images that aren't done uploading shouldn't be modified
+            if ($image->getOriginalChecksum() == '')
                 throw new ODRNotFoundException('Image');
 
 
@@ -936,8 +935,8 @@ class EditController extends ODRCustomController
             if ($datatype->getDeletedAt() != null)
                 throw new ODRNotFoundException('Datatype');
 
-            // Files that aren't done encrypting shouldn't be modified
-            if ($file->getEncryptKey() === '')
+            // Files that aren't done uploading shouldn't be modified
+            if ($file->getOriginalChecksum() === '')
                 throw new ODRNotFoundException('File');
 
 
@@ -1100,8 +1099,8 @@ class EditController extends ODRCustomController
             if ($datatype->getDeletedAt() != null)
                 throw new ODRNotFoundException('Datatype');
 
-            // Images that aren't done encrypting shouldn't be downloaded
-            if ($image->getEncryptKey() == '')
+            // Images that aren't done uploading shouldn't be modified
+            if ($image->getOriginalChecksum() == '')
                 throw new ODRNotFoundException('Image');
 
             // --------------------
@@ -1259,8 +1258,8 @@ class EditController extends ODRCustomController
             if ($datatype->getDeletedAt() != null)
                 throw new ODRNotFoundException('Datatype');
 
-            // Files that aren't done encrypting shouldn't be modified
-            if ($file->getEncryptKey() === '')
+            // Files that aren't done uploading shouldn't be modified
+            if ($file->getOriginalChecksum() === '')
                 throw new ODRNotFoundException('File');
 
 
@@ -1283,83 +1282,26 @@ class EditController extends ODRCustomController
                 throw new ODRForbiddenException("The Database's administrator has blocked changes to this Record.");
             // --------------------
 
-            // Save the location of the symlink in the web-accessible directory
-            $filename = 'File_'.$file->getId().'.'.$file->getExt();
-            $accessible_filepath = $this->getParameter('odr_web_directory').$this->getParameter('odr_files_directory').'/'.$filename;
 
             // Toggle public status of specified file...
             $public_date = null;
             if ( $file->isPublic() ) {
                 // Make the file non-public
                 $public_date = new \DateTime('2200-01-01 00:00:00');
-
-                $properties = ['publicDate' => $public_date];
-                $entity_modify_service->updateFileMeta($user, $file, $properties);
-
-//                // Delete the decrypted version of the file, if it exists
-//                $file_upload_path = $this->getParameter('odr_web_directory').'/uploads/files/';
-//                $filename = 'File_'.$file_id.'.'.$file->getExt();
-//                $absolute_path = realpath($file_upload_path).'/'.$filename;
-
-//                if ( file_exists($absolute_path) )
-//                    unlink($absolute_path);
-
-                // Delete the symlink in the web-accessible directory, if it exists
-                if ( file_exists($accessible_filepath) )
-                    unlink($accessible_filepath);
             }
             else {
                 // Make the file public
                 $public_date = new \DateTime();
-
-                $properties = ['publicDate' => $public_date];
-                $entity_modify_service->updateFileMeta($user, $file, $properties);
-
-
-//                // ----------------------------------------
-//                // Need to decrypt the file...generate the url for cURL to use
-//                $url = $this->generateUrl('odr_crypto_request', [], UrlGeneratorInterface::ABSOLUTE_URL);
-//
-//                $redis_prefix = $this->getParameter('memcached_key_prefix');    // debug purposes only
-//                $pheanstalk = $this->container->get('pheanstalk');
-//                $api_key = $this->getParameter('beanstalk_api_key');
-//
-//                // Determine the filename after decryption
-//                $target_filename = 'File_'.$file_id.'.'.$file->getExt();
-//
-//                // Schedule a beanstalk job to start decrypting the file
-//                $priority = 1024;   // should be roughly default priority
-//                $payload = json_encode(
-//                    [
-//                        "object_type" => 'File',
-//                        "object_id" => $file_id,
-//                        "crypto_type" => 'decrypt',
-//
-//                        "local_filename" => $target_filename,
-//                        "archive_filepath" => '',
-//                        "desired_filename" => '',
-//
-//                        "redis_prefix" => $redis_prefix,    // debug purposes only
-//                        "url" => $url,
-//                        "api_key" => $api_key,
-//                    ]
-//                );
-//
-//                $delay = 0;
-//                $pheanstalk->useTube('crypto_requests')->put($payload, $priority, $delay);
-
-                // Ensure the decrypted version of the file exists
-                $protected_filepath = $this->getParameter('odr.crypto.temp_folder').'/'.$filename;
-                if ( !file_exists($protected_filepath) )
-                    $crypto_service->decryptFile($file->getId());
-
-                // Create a symlink in the web-accessible directory
-                if ( !file_exists($accessible_filepath) )
-                    symlink($protected_filepath, $accessible_filepath);
             }
 
-            // Reload the file entity so its associated meta entry gets updated in the EntityManager
+            // Save changes and reload the file entity so its associated meta entry gets updated in
+            //  the EntityManager
+            $properties = ['publicDate' => $public_date];
+            $entity_modify_service->updateFileMeta($user, $file, $properties);
             $em->refresh($file);
+
+            // Ensure the symlink status matches the public status of the file
+            $crypto_service->getFileDownloadPath($file);
 
             // Need to rebuild this particular datafield's html to reflect the changes...
             $return['t'] = 'html';
@@ -1477,8 +1419,8 @@ class EditController extends ODRCustomController
             if ($datatype->getDeletedAt() != null)
                 throw new ODRNotFoundException('Datatype');
 
-            // Images that aren't done encrypting shouldn't be downloaded
-            if ($image->getEncryptKey() == '')
+            // Images that aren't done uploading shouldn't be modified
+            if ($image->getOriginalChecksum() == '')
                 throw new ODRNotFoundException('Image');
 
             // --------------------
@@ -1500,48 +1442,11 @@ class EditController extends ODRCustomController
                 throw new ODRForbiddenException("The Database's administrator has blocked changes to this Record.");
             // --------------------
 
-            // Since public status changes involve multiple images, we're going to need directory
-            //  paths...
-            $accessible_basepath = $this->getParameter('odr_web_directory').$this->getParameter('odr_images_directory').'/';
-            $protected_basepath = $this->getParameter('odr.crypto.temp_folder').'/';
 
             // Hydrate the original image and all of its resized children
             /** @var Image[] $all_images */
             $all_images = $repo_image->findBy( ['parent' => $image->getId()] );
             $all_images[] = $image;
-
-//            // Toggle public status of specified image...
-//            $public_date = null;
-//
-//            if ( $image->isPublic() ) {
-//                // Make the original image non-public
-//                $public_date = new \DateTime('2200-01-01 00:00:00');
-//
-//                $properties = ['publicDate' => $public_date ];
-//                $entity_modify_service->updateImageMeta($user, $image, $properties);
-//
-//                // Delete the decrypted version of the image and all of its children, if any of them exist
-//                foreach ($all_images as $img) {
-//                    $image_upload_path = $this->getParameter('odr_web_directory').'/uploads/images/';
-//                    $filename = 'Image_'.$img->getId().'.'.$img->getExt();
-//                    $absolute_path = realpath($image_upload_path).'/'.$filename;
-//
-//                    if ( file_exists($absolute_path) )
-//                        unlink($absolute_path);
-//                }
-//            }
-//            else {
-//                // Make the original image public
-//                $public_date = new \DateTime();
-//
-//                $properties = ['publicDate' => $public_date];
-//                $entity_modify_service->updateImageMeta($user, $image, $properties);
-//
-//                // Immediately decrypt the image and all of its children...don't need to specify
-//                //  a filename because the images are guaranteed to be public
-//                foreach ($all_images as $img)
-//                    $crypto_service->decryptImage($img->getId());
-//            }
 
             $new_is_public = true;
             $new_public_date = new \DateTime();
@@ -1556,21 +1461,8 @@ class EditController extends ODRCustomController
 
             // Need to manage symlinks...
             foreach ($all_images as $img) {
-                $filename = 'Image_'.$img->getId().'.'.$img->getExt();
-
-                if ( $new_is_public ) {
-                    // Image is now public...create symlinks
-                    if ( !file_exists($protected_basepath.$filename) )
-                        $crypto_service->decryptImage($image->getId());
-
-                    if ( !file_exists($accessible_basepath.$filename) )
-                        symlink($protected_basepath.$filename, $accessible_basepath.$filename);
-                }
-                else {
-                    // Image is now non-public...delete symlinks
-                    if ( file_exists($accessible_basepath.$filename) )
-                        unlink($accessible_basepath.$filename);
-                }
+                // Ensure the symlink status matches the public status of the image
+                $crypto_service->getImageDownloadPath($img);
             }
 
 
@@ -1677,8 +1569,8 @@ class EditController extends ODRCustomController
             if ($datatype->getDeletedAt() != null)
                 throw new ODRNotFoundException('Datatype');
 
-            // Files that aren't done encrypting shouldn't be modified
-            if ($file->getEncryptKey() === '')
+            // Files that aren't done uploading shouldn't be modified
+            if ($file->getOriginalChecksum() === '')
                 throw new ODRNotFoundException('File');
 
 
@@ -1776,8 +1668,8 @@ class EditController extends ODRCustomController
             if ($datatype->getDeletedAt() != null)
                 throw new ODRNotFoundException('Datatype');
 
-            // Images that aren't done encrypting shouldn't be modified
-            if ($image->getEncryptKey() == '')
+            // Images that aren't done uploading shouldn't be modified
+            if ($image->getOriginalChecksum() == '')
                 throw new ODRNotFoundException('Image');
 
 
@@ -1852,12 +1744,14 @@ class EditController extends ODRCustomController
             $crypto_service = $this->crypto_service;
             /** @var EntityCreationService $entity_create_service */
             $entity_create_service = $this->entity_creation_service;
+            /** @var EntityDeletionService $entity_deletion_service */
+            $entity_deletion_service = $this->entity_deletion_service;
             /** @var EntityMetaModifyService $entity_modify_service */
             $entity_modify_service = $this->entity_meta_modify_service;
             /** @var PermissionsManagementService $permissions_service */
             $permissions_service = $this->permissions_management_service;
-            /** @var ODRUploadService $upload_service */
-            $upload_service = $this->upload_service;
+            /** @var ODRFileService $odr_file_service */
+            $odr_file_service = $this->odr_file_service;
 
 
             // Grab the necessary entities
@@ -1882,8 +1776,8 @@ class EditController extends ODRCustomController
             if ($datatype->getDeletedAt() != null)
                 throw new ODRNotFoundException('Datatype');
 
-            // Images that aren't done encrypting shouldn't be modified
-            if ($image->getEncryptKey() == '')
+            // Images that aren't done uploading shouldn't be modified
+            if ($image->getOriginalChecksum() == '')
                 throw new ODRNotFoundException('Image');
 
 
@@ -1919,41 +1813,19 @@ class EditController extends ODRCustomController
 
 
             // ----------------------------------------
-            // Going to need an array of the original image and each of its resized children...
-            /** @var Image[] $relevant_images */
-            $relevant_images = $em->getRepository('ODR\AdminBundle\Entity\Image')->findBy(
-                [
-                    'parent' => $image->getId()
-                ]
-            );
-            $relevant_images[] = $image;
-
-            // Ensure all resized versions of the original image are deleted off the server...the
-            //  original image will get moved into ODR's tmp directory, so it doesn't need to be
-            //  deleted here
-            foreach ($relevant_images as $i) {
-                if ( !$i->getOriginal() ) {
-                    $path = $this->getParameter('odr_web_directory').'/'.$i->getLocalFileName();
-                    if ( file_exists($path) )
-                        unlink($path);
-                }
-            }
-
-
-            // ----------------------------------------
             // Ensure the original image is decrypted
-            // TODO - decrypts non-public images to web-accessible directory, but it'll get moved almost immediately?
-            $image_path = $crypto_service->decryptImage($image_id);
-            $original_filename = $image->getOriginalFileName();
+            $protected_filepath = $crypto_service->getImageDownloadPath($image, 'protected');
+            $image_filename = $image->getFilename();
 
             // Move the decrypted version into ODR's temporary directory, using the filename it was
             //  originally uploaded with
             $dirname = $this->getParameter('odr_tmp_directory').'/user_'.$user->getId();
             if ( !file_exists($dirname) )
                 mkdir($dirname);
-            rename($image_path, $dirname.'/'.$original_filename);
             // Store the path to the image in the tmp directory
-            $new_image_path = $dirname.'/'.$original_filename;
+            $new_image_path = $dirname.'/'.$image_filename;
+            // Copy the image into the user's temp directory so the server can rotate it
+            copy($protected_filepath, $new_image_path);
 
 
             // Rotate the image on the server...apparently a positive number means counter-clockwise
@@ -1987,12 +1859,12 @@ class EditController extends ODRCustomController
             // ----------------------------------------
             if ( $overwrite_existing ) {
                 // This image is being overwritten
-                $upload_service->replaceExistingImage($image, $new_image_path, $user);
+                $odr_file_service->replaceExistingImage($image, $new_image_path, $user);
             }
             else {
                 // This image is not being overwritten, so create a new one
                 $drf = $entity_create_service->createDatarecordField($user, $datarecord, $datafield);
-                $new_image = $upload_service->uploadNewImage($new_image_path, $user, $drf);
+                $new_image = $odr_file_service->uploadNewImage($new_image_path, $user, $drf);
 
                 // Still need to copy several properties from the previous image to the new one
                 $props = [
@@ -2004,21 +1876,10 @@ class EditController extends ODRCustomController
                 $entity_modify_service->updateImageMeta($user, $new_image, $props);
 
                 // Mark the original image and its resizes as deleted
-                foreach ($relevant_images as $i) {
-                    $i->setDeletedBy($user);
-                    $i->setDeletedAt(new \DateTime());
-                    $em->persist($i);
-
-                    if ( $i->getOriginal() ) {
-                        $im = $i->getImageMeta();
-                        $im->setDeletedAt(new \DateTime());
-                        $em->persist($im);
-                    }
-                }
-                $em->flush();
+                $entity_deletion_service->deleteImage($image, $user);
             }
 
-            // Don't need to fire off events here...ODRUploadService handles it
+            // Don't need to fire off events here...ODRFileService handles it
         }
         catch (\Exception $e) {
             $source = 0x4093b173;
@@ -2939,28 +2800,13 @@ class EditController extends ODRCustomController
 
 
             // ----------------------------------------
-            // Due to how the crypto system works, the file has to be decrypted to a file instead
-            //  of into memory...
-            $filename = 'File_'.$file_id.'.'.$file->getExt();
-            if ( !$file->isPublic() )
-                $filename = md5($file->getOriginalChecksum().'_'.$file_id.'_'.$user->getId()).'.'.$file->getExt();
-
-            $local_filepath = realpath( $this->getParameter('odr_web_directory').'/'.$file->getUploadDir().'/'.$filename );
-            if (!$local_filepath) {
-                // If file doesn't exist, and user has permissions...just decrypt it directly?
-                // TODO - don't really like this, but downloading a file via table theme or interactive graph feature can't get at non-public files otherwise...
-                $local_filepath = $crypto_service->decryptFile($file->getId(), $filename);
-            }
-
-            if (!$local_filepath)
-                throw new \RuntimeException('Decrypted file not found: '.$local_filepath);
+            // Get the path to the file (and ensure symlinks exist at the same time)
+            $local_filepath = $crypto_service->getFileDownloadPath($file);
 
             // Going to send the file contents to twig...
             $file_contents = file_get_contents($local_filepath);
-
-            // If the file is non-public, then delete it off the server
-            if ( !$file->isPublic() && file_exists($local_filepath) )
-                unlink($local_filepath);
+            if ( !$file_contents )
+                throw new ODRException('Unable to read file');
 
 
             // ----------------------------------------
@@ -3045,8 +2891,8 @@ class EditController extends ODRCustomController
             $crypto_service = $this->crypto_service;
             /** @var EntityDeletionService $entity_deletion_service */
             $entity_deletion_service = $this->entity_deletion_service;
-            /** @var ODRUploadService $odr_upload_service */
-            $odr_upload_service = $this->upload_service;
+            /** @var ODRFileService $odr_file_service */
+            $odr_file_service = $this->odr_file_service;
             /** @var PermissionsManagementService $permissions_service */
             $permissions_service = $this->permissions_management_service;
 
@@ -3092,28 +2938,13 @@ class EditController extends ODRCustomController
                 throw new ODRBadRequestException('Invalid Form');
 
             // ----------------------------------------
-            // Due to how the crypto system works, the file has to be decrypted to a file instead
-            //  of into memory...
-            $original_filename = 'File_'.$file_id.'.'.$file->getExt();
-            if ( !$file->isPublic() )
-                $original_filename = md5($file->getOriginalChecksum().'_'.$file_id.'_'.$user->getId()).'.'.$file->getExt();
+            // Get the path to the file (and ensure symlinks exist at the same time)
+            $local_filepath = $crypto_service->getFileDownloadPath($file);
 
-            $local_filepath = realpath( $this->getParameter('odr_web_directory').'/'.$file->getUploadDir().'/'.$original_filename );
-            if (!$local_filepath) {
-                // If file doesn't exist, and user has permissions...just decrypt it directly?
-                $local_filepath = $crypto_service->decryptFile($file->getId(), $original_filename);
-            }
-
-            if (!$local_filepath)
-                throw new \RuntimeException('Decrypted file not found: '.$local_filepath);
-
-            // Going to need the file contents to check whether something changed...
+            // Going to send the file contents to twig...
             $original_file_contents = file_get_contents($local_filepath);
-
-            // If the file is non-public, then delete it off the server
-            if ( !$file->isPublic() && file_exists($local_filepath) )
-                unlink($local_filepath);
-
+            if ( !$original_file_contents )
+                throw new ODRException('Unable to read file');
 
 
             // ----------------------------------------
@@ -3123,12 +2954,11 @@ class EditController extends ODRCustomController
 
             $changes_made = false;
             if ( $new_file_contents !== $original_file_contents ) {
-                // If the submitted file is different, then going to delete the existing file and
-                //  re-upload it with the new contents
+                // If the submitted file is different, then need to "upload" it
                 $changes_made = true;
-                unlink($local_filepath);
 
                 // Save the info required to upload a new file into the same location
+                $original_filename = $file->getOriginalFileName();
                 $original_drf = $file->getDataRecordFields();
                 $original_public_date = $file->getPublicDate();
                 $original_quality = $file->getQuality();
@@ -3152,23 +2982,21 @@ class EditController extends ODRCustomController
                     // Delete the existing file...
                     $entity_deletion_service->deleteFile($file, $user);
                     // ...and trigger an upload of the new file
-                    $odr_upload_service->uploadNewFile(
+                    $odr_file_service->uploadNewFile(
                         $new_filepath,
                         $user,
                         $original_drf,
                         null,    // don't specify an arbitrary create date
                         $original_public_date,
-                        $original_quality,
-                        false    // shouldn't need to use beanstalk due to filesize being limited
+                        $original_quality
                     );
                 }
                 else {
                     // Replacing the existing file instead
-                    $odr_upload_service->replaceExistingFile(
+                    $odr_file_service->replaceExistingFile(
                         $file,
                         $new_filepath,
-                        $user,
-                        false    // shouldn't need to use beanstalk due to filesize being limited
+                        $user
                     );
                 }
             }

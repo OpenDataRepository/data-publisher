@@ -773,54 +773,8 @@ class ODRRenderService
                     // The image entry should theoretically always exist...
                     if ( !empty($drf['image']) ) {
                         foreach ($drf['image'] as $num => $image) {
-//                            // $image is currently the thumbnail...
-//                            $filepath = $this->odr_web_dir.'/'.$image['localFileName'];
-//
-//                            // Ensure the image is public before attempting to decrypt it...
-//                            $public_date = ($image['parent']['imageMeta']['publicDate'])->format('Y-m-d H:i:s');
-//                            $is_public = false;
-//                            if ( $public_date !== '2200-01-01 00:00:00' )
-//                                $is_public = true;
-//
-//                            if ( !file_exists($filepath) && $is_public ) {
-//                                // Need to decrypt the file...generate the url for cURL to use
-//                                $url = $this->router->generate('odr_crypto_request', [], UrlGeneratorInterface::ABSOLUTE_URL);
-//
-//                                // Schedule a beanstalk job to start decrypting the file
-//                                $priority = 1024;   // should be roughly default priority
-//                                $payload = json_encode(
-//                                    [
-//                                        "object_type" => 'image',
-//                                        "object_id" => $image['id'],    // Decrypt the original image, not the thumbnail
-//                                        "crypto_type" => 'decrypt',
-//
-//                                        "local_filename" => '',    // Use the default filename
-//                                        "archive_filepath" => '',
-//                                        "desired_filename" => '',
-//
-//                                        "redis_prefix" => $this->redis_prefix,    // debug purposes only
-//                                        "url" => $url,
-//                                        "api_key" => $this->api_key,
-//                                    ]
-//                                );
-//
-//                                $delay = 0;
-//                                $this->pheanstalk->useTube('crypto_requests')->put($payload, $priority, $delay);
-//                            }
-
-                            // $image is currently the thumbnail...
-                            $filepath = $this->odr_web_dir.'/'.$image['localFileName'];
-
-                            // Ensure the image is public before attempting to decrypt it...
-                            $public_date = ($image['parent']['imageMeta']['publicDate'])->format('Y-m-d H:i:s');
-                            $is_public = false;
-                            if ( $public_date !== '2200-01-01 00:00:00' )
-                                $is_public = true;
-
-                            if ( !file_exists($filepath) && $is_public ) {
-                                // Need to decrypt the image...
-                                $this->crypto_service->decryptImage($image['id']);
-                            }
+                            // Get the crypto service to verify the symlink exists
+                            $this->crypto_service->getImageDownloadPath($image);
                         }
                     }
                 }

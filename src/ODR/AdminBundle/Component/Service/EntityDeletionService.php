@@ -47,7 +47,6 @@ use Doctrine\ORM\EntityManager;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
-
 class EntityDeletionService
 {
 
@@ -55,26 +54,11 @@ class EntityDeletionService
     //  and an instance of \Symfony\Component\Event\Debug\TraceableEventDispatcher in dev mode
 
     /**
-     * @var string
-     */
-    private $odr_web_dir;
-
-    /**
-     * @var string
-     */
-    private $odr_files_directory;
-
-    /**
-     * @var string
-     */
-    private $odr_images_directory;
-
-
-    /**
      * EntityDeletionService constructor.
      *
      * @param EntityManager $em
      * @param CacheService $cache_service
+     * @param CryptoService $crypto_service
      * @param DatabaseInfoService $database_info_service
      * @param DatafieldInfoService $datafield_info_service
      * @param DatatreeInfoService $datatree_info_service
@@ -83,14 +67,12 @@ class EntityDeletionService
      * @param TrackedJobService $tracked_job_service
      * @param ThemeInfoService $theme_info_service
      * @param EventDispatcherInterface $event_dispatcher
-     * @param string $odr_web_dir
-     * @param string $odr_files_directory
-     * @param string $odr_images_directory
      * @param LoggerInterface $logger
      */
     public function __construct(
         private readonly EntityManager $em,
         private readonly CacheService $cache_service,
+        private readonly CryptoService $crypto_service,
         private readonly DatabaseInfoService $database_info_service,
         private readonly DatafieldInfoService $datafield_info_service,
         private readonly DatatreeInfoService $datatree_info_service,
@@ -99,15 +81,9 @@ class EntityDeletionService
         private readonly TrackedJobService $tracked_job_service,
         private readonly ThemeInfoService $theme_info_service,
         private readonly EventDispatcherInterface $event_dispatcher,
-        string $odr_web_dir,
-        string $odr_files_directory,
-        string $odr_images_directory,
         private readonly LoggerInterface $logger
     ) {
-        // TODO - needed?
-        $this->odr_web_dir = realpath($odr_web_dir);
-        $this->odr_files_directory = $this->odr_web_dir.$odr_files_directory;
-        $this->odr_images_directory = $this->odr_web_dir.$odr_images_directory;
+
     }
 
 
@@ -1480,17 +1456,8 @@ class EntityDeletionService
 
 
             // -----------------------------------
-            // Delete the decrypted version of this file from the server, if it exists
-//            $file_upload_path = $this->odr_web_dir.'/uploads/files/';  // TODO
-//            $filename = 'File_'.$file->getId().'.'.$file->getExt();
-//            $absolute_path = realpath($file_upload_path).'/'.$filename;
-//
-//            if ( file_exists($absolute_path) )
-//                unlink($absolute_path);
-
-            $filename = 'File_'.$file->getId().'.'.$file->getExt();
-            $accessible_filepath = $this->odr_web_dir.$this->odr_files_directory.'/'.$filename;
-
+            // Delete the symlink for this file from the server, if it exists
+            $accessible_filepath = $this->crypto_service->getFileDownloadPath($file, 'accessible');
             if ( file_exists($accessible_filepath) )
                 unlink($accessible_filepath);
 
@@ -1583,45 +1550,9 @@ class EntityDeletionService
             $all_images[] = $image;
             $image_meta = $image->getImageMeta();
 
-//            foreach ($images as $img) {
-//                // Ensure no decrypted version of any of the thumbnails exist on the server
-//                $image_upload_path = $this->odr_web_dir.'/uploads/images/';
-//                $filename = 'Image_'.$img->getId().'.'.$img->getExt();
-//                $absolute_path = realpath($image_upload_path).'/'.$filename;
-//
-//                if ( file_exists($absolute_path) )
-//                    unlink($absolute_path);
-//
-//                // Delete the alternate sized image from the database
-//                $img->setDeletedBy($user);
-//                $img->setDeletedAt(new \DateTime());
-//                $this->em->persist($img);
-//            }
-//
-//            // Ensure no decrypted version of the original image exists on the server
-//            $image_upload_path = $this->odr_web_dir.'/uploads/images/';
-//            $filename = 'Image_'.$image->getId().'.'.$image->getExt();
-//            $absolute_path = realpath($image_upload_path).'/'.$filename;
-//
-//            if ( file_exists($absolute_path) )
-//                unlink($absolute_path);
-
-
-//            // Delete the image's meta entry
-//            $image_meta = $image->getImageMeta();
-//            $image_meta->setDeletedAt(new \DateTime());
-//            $this->em->persist($image_meta);
-//
-//            // Delete the image
-//            $image->setDeletedBy($user);
-//            $image->setDeletedAt(new \DateTime());
-//            $this->em->persist($image);
-
-
             foreach ($all_images as $img) {
-                $filename = 'Image_'.$img->getId().'.'.$img->getExt();
-                $accessible_filepath = $this->odr_web_dir.$this->odr_images_directory.'/'.$filename;
-
+                // Delete the symlink for this image from the server, if it exists
+                $accessible_filepath = $this->crypto_service->getImageDownloadPath($image, 'accessible');
                 if ( file_exists($accessible_filepath) )
                     unlink($accessible_filepath);
 

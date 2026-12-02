@@ -45,7 +45,7 @@ use ODR\AdminBundle\Component\Service\DatabaseInfoService;
 use ODR\AdminBundle\Component\Service\DatarecordInfoService;
 use ODR\AdminBundle\Component\Service\DatatreeInfoService;
 use ODR\AdminBundle\Component\Service\EntityDeletionService;
-use ODR\AdminBundle\Component\Service\ODRUploadService;
+use ODR\AdminBundle\Component\Service\ODRFileService;
 use ODR\OpenRepository\GraphBundle\Plugins\Base\FileHeaderInserterPlugin;
 use ODR\OpenRepository\GraphBundle\Plugins\DatafieldHeaderPluginInterface;
 use ODR\OpenRepository\GraphBundle\Plugins\PluginSettingsDialogOverrideInterface;
@@ -53,6 +53,7 @@ use ODR\OpenRepository\GraphBundle\Plugins\MassEditTriggerEventInterface;
 // Symfony
 use Doctrine\ORM\EntityManager;
 use Psr\Log\LoggerInterface;
+
 class RRUFFFileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, PluginSettingsDialogOverrideInterface, MassEditTriggerEventInterface
 {
 
@@ -119,13 +120,24 @@ class RRUFFFileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, P
      * @param DatarecordInfoService $datarecord_info_service
      * @param DatatreeInfoService $datatree_info_service
      * @param EntityDeletionService $entity_deletion_service
-     * @param ODRUploadService $upload_service
+     * @param ODRFileService $odr_file_service
      * @param string $odr_tmp_directory
      * @param \Twig\Environment $templating
      * @param LoggerInterface $logger
      */
-    public function __construct(private readonly EntityManager $em, private readonly CryptoService $crypto_service, private readonly DatabaseInfoService $database_info_service, private readonly DatarecordInfoService $datarecord_info_service, private readonly DatatreeInfoService $datatree_info_service, private readonly EntityDeletionService $entity_deletion_service, private readonly ODRUploadService $upload_service, private readonly string $odr_tmp_directory, private readonly \Twig\Environment $templating, private readonly LoggerInterface $logger)
-    {
+    public function __construct(
+        private readonly EntityManager $em,
+        private readonly CryptoService $crypto_service,
+        private readonly DatabaseInfoService $database_info_service,
+        private readonly DatarecordInfoService $datarecord_info_service,
+        private readonly DatatreeInfoService $datatree_info_service,
+        private readonly EntityDeletionService $entity_deletion_service,
+        private readonly ODRFileService $odr_file_service,
+        private readonly string $odr_tmp_directory,
+        private readonly \Twig\Environment $templating,
+        private readonly LoggerInterface $logger
+    ) {
+
     }
 
 

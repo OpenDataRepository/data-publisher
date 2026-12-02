@@ -189,7 +189,7 @@ services:
             $pagination_helper_service: '@odr.pagination_helper_service'
             $sort_service: '@odr.sort_service'
             $tracked_job_service: '@odr.tracked_job_service'
-            $upload_service: '@odr.upload_service'
+            $odr_file_service: '@odr.file_service'
             $xyzdata_helper_service: '@odr.xyzdata_helper_service'
         calls:
             - [setContainer, ['@odr.controller_locator']]
@@ -210,7 +210,7 @@ services:
             $sort_service: '@odr.sort_service'
             $statistics_service: '@odr.statistics_service'
             $tag_helper_service: '@odr.tag_helper_service'
-            $upload_service: '@odr.upload_service'
+            $odr_file_service: '@odr.file_service'
             $user_group_management_service: '@odr.user_group_management_service'
             $uuid_service: '@odr.uuid_service'
         calls:
@@ -239,7 +239,7 @@ services:
             $sort_service: '@odr.sort_service'
             $tag_helper_service: '@odr.tag_helper_service'
             $tracked_job_service: '@odr.tracked_job_service'
-            $upload_service: '@odr.upload_service'
+            $odr_file_service: '@odr.file_service'
             $uuid_service: '@odr.uuid_service'
         calls:
             - [setContainer, ['@odr.controller_locator']]
@@ -320,7 +320,7 @@ services:
             <<: *odr_base_args
             $entity_creation_service: '@odr.entity_creation_service'
             $lock_service: '@odr.lock_service'
-            $upload_service: '@odr.upload_service'
+            $odr_file_service: '@odr.file_service'
         calls:
             - [setContainer, ['@odr.controller_locator']]
         tags: ['controller.service_arguments']
@@ -417,7 +417,7 @@ services:
             $datafield_info_service: '@odr.datafield_info_service'
             $fieldtype_migration_service: '@odr.fieldtype_migration_service'
             $sort_service: '@odr.sort_service'
-            $upload_service: '@odr.upload_service'
+            $odr_file_service: '@odr.file_service'
         calls:
             - [setContainer, ['@odr.controller_locator']]
         tags: ['controller.service_arguments']
@@ -508,7 +508,6 @@ services:
         public: true
         arguments:
             <<: *odr_base_args
-            $amcsd_update_service: '@odr.amcsd_update_service'
             $cache_service: '@odr.cache_service'
             $clone_template_service: '@odr.clone_template_service'
             $crypto_service: '@odr.crypto_service'
@@ -879,6 +878,7 @@ services:
         arguments:
             $em: "@doctrine.orm.entity_manager"
             $cache_service: "@odr.cache_service"
+            $crypto_service: "@odr.crypto_service"
             $database_info_service: "@odr.database_info_service"
             $datafield_info_service: "@odr.datafield_info_service"
             $datatree_info_service: "@odr.datatree_info_service"
@@ -887,9 +887,6 @@ services:
             $tracked_job_service: "@odr.tracked_job_service"
             $theme_info_service: "@odr.theme_info_service"
             $event_dispatcher: "@event_dispatcher"
-            $odr_web_dir: "%odr_web_directory%"
-            $odr_files_directory: "%odr_files_directory%"
-            $odr_images_directory: "%odr_images_directory%"
             $logger: "@logger"
 
     odr.entity_meta_modify_service:
@@ -1095,9 +1092,9 @@ services:
             $permissions_service: "@odr.permissions_management_service"
             $logger: "@logger"
 
-    odr.upload_service:
+    odr.file_service:
         public: true
-        class: ODR\AdminBundle\Component\Service\ODRUploadService
+        class: ODR\AdminBundle\Component\Service\ODRFileService
         arguments:
             $odr_crypto_dir: "%odr.crypto.temp_folder%"
             $odr_web_dir: "%odr_web_directory%"

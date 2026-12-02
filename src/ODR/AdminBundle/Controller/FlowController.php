@@ -39,14 +39,13 @@ use ODR\AdminBundle\Exception\ODRNotImplementedException;
 // Services
 use ODR\AdminBundle\Component\Service\EntityCreationService;
 use ODR\AdminBundle\Component\Service\LockService;
-use ODR\AdminBundle\Component\Service\ODRUploadService;
+use ODR\AdminBundle\Component\Service\ODRFileService;
 use ODR\AdminBundle\Component\Service\PermissionsManagementService;
 // Symfony
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\File\File as SymfonyFile;
-
 
 class FlowController extends ODRCustomController
 {
@@ -66,7 +65,7 @@ class FlowController extends ODRCustomController
         $search_key_service,
         private readonly EntityCreationService $entity_creation_service,
         private readonly LockService $lock_service,
-        private readonly ODRUploadService $upload_service
+        private readonly ODRFileService $odr_file_service
     ) {
         parent::__construct($clone_theme_service, $database_info_service, $datarecord_info_service, $datatree_info_service, $entity_meta_modify_service, $render_service, $tab_helper_service, $permissions_management_service, $table_theme_helper_service, $theme_info_service, $search_service, $search_key_service);
     }
@@ -164,8 +163,8 @@ class FlowController extends ODRCustomController
             /** @var \Doctrine\ORM\EntityManager $em */
             $em = $this->container->get('doctrine')->getManager();
 
-            /** @var PermissionsManagementService $pm_service */
-            $pm_service = $this->permissions_management_service;
+            /** @var PermissionsManagementService $permissions_service */
+            $permissions_service = $this->permissions_management_service;
 
 
             // uploads to file/image datafields MUST have datarecord/datafield ids
@@ -222,16 +221,16 @@ class FlowController extends ODRCustomController
                 || $upload_type == 'csv_import_file_storage'
 //                || $upload_type == 'xml_import_file_storage'
             ) {
-                if ( !$pm_service->isDatatypeAdmin($user, $datatype) )
+                if ( !$permissions_service->isDatatypeAdmin($user, $datatype) )
                     return self::flowAbort('Not allowed to upload csv/xml files for importing');
             }
             else {
-                if ( !$pm_service->canEditDatarecord($user, $datarecord) )
+                if ( !$permissions_service->canEditDatarecord($user, $datarecord) )
                     return self::flowAbort('Not allowed to edit this Datarecord');
             }
 
             if ($datafield !== null) {
-                if ( !$pm_service->canEditDatafield($user, $datafield, $datarecord) )
+                if ( !$permissions_service->canEditDatafield($user, $datafield, $datarecord) )
                     return self::flowAbort('Not allowed to edit this Datafield');
 
                 // TODO - why was this verification check disabled several years ago?
@@ -372,13 +371,13 @@ class FlowController extends ODRCustomController
             if ( !file_exists($path_prefix.$destination_folder) )
                 mkdir( $path_prefix.$destination_folder, 0777, true );
 
-            $destination = $path_prefix.$destination_folder.'/'.$original_filename;
+            $upload_destination = $path_prefix.$destination_folder.'/'.$original_filename;
 
             if ( self::validateFile($user_id, $identifier, $total_chunks, $expected_size)
-                && self::saveFile($user_id, $identifier, $total_chunks, $destination)
+                && self::saveFile($user_id, $identifier, $total_chunks, $upload_destination)
             ) {
                 // All file chunks sucessfully uploaded and spliced back together
-                $uploaded_file = new SymfonyFile($destination);
+                $uploaded_file = new SymfonyFile($upload_destination);
 
                 // Don't have to check filesize again...the sum of the sizes of the uploaded chunks
                 //  have to match $expected_size, and too large of a file would be caught earlier
@@ -390,7 +389,7 @@ class FlowController extends ODRCustomController
                     $mimetype = $uploaded_file->getMimeType();
 
                     // Not allowed to upload file...delete it
-                    unlink( $destination );
+                    unlink( $upload_destination );
 
                     // Instruct flow.js to abort
                     return self::flowAbort( 'You attempted to upload a file with mimetype "'.$mimetype.'", '.$validation_params['mimeTypesErrorMessage'] );
@@ -408,16 +407,16 @@ class FlowController extends ODRCustomController
                 }
                 else if ($datarecord_id != 0 && $datafield_id != 0) {
                     // Upload is meant for a file/image datafield
-                    /** @var EntityCreationService $ec_service */
-                    $ec_service = $this->entity_creation_service;
-                    $drf = $ec_service->createDatarecordField($user, $datarecord, $datafield);
+                    /** @var EntityCreationService $entity_creation_service */
+                    $entity_creation_service = $this->entity_creation_service;
+                    $drf = $entity_creation_service->createDatarecordField($user, $datarecord, $datafield);
 
-                    /** @var ODRUploadService $upload_service */
-                    $upload_service = $this->upload_service;
+                    /** @var ODRFileService $odr_file_service */
+                    $odr_file_service = $this->odr_file_service;
                     if ( $upload_type === 'file' )
-                        $upload_service->uploadNewFile($destination, $user, $drf);
+                        $odr_file_service->uploadNewFile($upload_destination, $user, $drf);
                     else
-                        $upload_service->uploadNewImage($destination, $user, $drf);
+                        $odr_file_service->uploadNewImage($upload_destination, $user, $drf);
                 }
                 else {
                     // Upload is a file/image meant to be referenced by a later XML/CSV Import

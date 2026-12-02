@@ -1241,11 +1241,10 @@ class EntityCreationService
 
 
     /**
-     * Creates entries in the database for a File that has not been encrypted yet.
+     * Creates a minimum database entry for a File for {@link ODRFileService::uploadNewFile()}.
      *
-     * IMPORTANT: The localFilename, encryptKey, and originalChecksum properties will NOT be
-     *  correctly set in the returned File entity.  The encryption processes will need to be run
-     *  in order to set them correctly.
+     * IMPORTANT: The filesize and originalChecksum properties will NOT be correctly set in the
+     * returned File entity. The caller MUST set them correctly.
      *
      * @param ODRUser $user
      * @param DataRecordFields $drf
@@ -1285,7 +1284,6 @@ class EntityCreationService
         $filesize = $uploaded_file->getSize();
 
         // Use PHP to split the path info
-        $dirname = pathinfo($filepath, PATHINFO_DIRNAME);
         $original_filename = pathinfo($filepath, PATHINFO_BASENAME);
 
         // NOTE: ODR can apparently handle the longest filename that windows allows
@@ -1299,23 +1297,47 @@ class EntityCreationService
         $file->setDataField($drf->getDataField());
         $file->setFieldType($drf->getDataField()->getFieldType());
 
-        $file->setProvisioned(false);
-        $file->setUniqueId( $this->uuid_service->generateFileUniqueId() );
-
-        $file->setCreated($created);
-        $file->setCreatedBy($user);
-
         // ...these properties can be set immediately...
         $file->setExt($extension);
-        $file->setFilesize($filesize);    // NOTE: listeners to the FilePreEncryptEvent might change this
+        $file->setFilesize($filesize);
+        $file->setProvisioned(false);
 
-        // The local_filename property will get changed to the web-accessible directory later
-        $file->setLocalFileName($dirname);
+        // ODR originally stored the (un)encrypted files on the server by their id...but after the
+        //  removal of encryption, they were changed to being stored by uuid instead.  Unfortunately,
+        //  that means the uuid MUST be unique...instead of just "almost certainly"
+        $uuid = '';
+        $conn = $this->em->getConnection();
+        // ...also, new uuids can't collide with uuids from deleted files either
+        $query = 'SELECT f.id FROM odr_file f WHERE f.unique_id = :unique_id';
+
+        $count = 0;
+        do {
+            $count++;
+            $uuid = $this->uuid_service->generateFileUniqueId();
+            $params = ['unique_id' => $uuid];
+            $results = $conn->executeQuery($query, $params);
+            if ( $results->rowCount() == 0 )
+                break;
+        } while ($count < 25);
+        if ( $count >= 25 )
+            throw new ODRException('Encountered infinite loop while attempting to locate uuid for new file???');
+
+        $file->setUniqueId($uuid);
+
+        // The local filename depends on the uuid
+        $dir_1 = substr($uuid, 0, 1);
+        $dir_2 = substr($uuid, 1, 1);
+        $dir_3 = substr($uuid, 2, 1);
+        $file->setLocalFileName( $dir_1.'/'.$dir_2.'/'.$dir_3.'/File_'.$uuid.'.'.$extension );
+
         // Because files are no longer encrypted...the encrypt_key property is set to this, pending future removal
         $file->setEncryptKey('no longer used');
         // The original_checksum property is also left blank...it'll be set after encryption, to let
         //  the rest of ODR know it can start using the file
         $file->setOriginalChecksum('');
+
+        $file->setCreated($created);
+        $file->setCreatedBy($user);
 
         // Done with the file entity, for now
         $this->em->persist($file);
@@ -1351,11 +1373,10 @@ class EntityCreationService
 
 
     /**
-     * Creates entries in the database for an Image that has not been encrypted yet.
+     * Creates a minimum database entry for an Image for {@link ODRFileService::uploadNewImage()}.
      *
-     * IMPORTANT: The localFilename, encryptKey, and originalChecksum properties will NOT be
-     *  correctly set in the returned Image.  The encryption processes will need to be run in order
-     *  to set them correctly.
+     * IMPORTANT: The filesize and originalChecksum properties will NOT be correctly set in the
+     * returned File entity. The caller MUST set them correctly.
      *
      * @param ODRUser $user
      * @param DataRecordFields $drf
@@ -1413,7 +1434,6 @@ class EntityCreationService
         }
 
         // Use PHP to split the path info
-        $dirname = pathinfo($filepath, PATHINFO_DIRNAME);
         $original_filename = pathinfo($filepath, PATHINFO_BASENAME);
 
 
@@ -1427,15 +1447,40 @@ class EntityCreationService
 
         $image->setOriginal(true);
         $image->setImageSize($original_image_size);
-        $image->setUniqueId( $this->uuid_service->generateImageUniqueId() );
 
         // ...these properties can be set immediately...
         $image->setExt($extension);
         $image->setImageWidth($image_width);
         $image->setImageHeight($image_height);
 
-        // The local_filename property will get changed to the web-accessible directory later
-        $image->setLocalFileName($dirname);
+        // ODR originally stored the (un)encrypted images on the server by their id...but after the
+        //  removal of encryption, they were changed to being stored by uuid instead.  Unfortunately,
+        //  that means the uuid MUST be unique...instead of just "almost certainly"
+        $uuid = '';
+        $conn = $this->em->getConnection();
+        // ...also, new uuids can't collide with uuids from deleted images either
+        $query = 'SELECT i.id FROM odr_image i WHERE i.unique_id = :unique_id';
+
+        $count = 0;
+        do {
+            $count++;
+            $uuid = $this->uuid_service->generateImageUniqueId();
+            $params = ['unique_id' => $uuid];
+            $results = $conn->executeQuery($query, $params);
+            if ( $results->rowCount() == 0 )
+                break;
+        } while ($count < 25);
+        if ( $count >= 25 )
+            throw new ODRException('Encountered infinite loop while attempting to locate uuid for new image???');
+
+        $image->setUniqueId($uuid);
+
+        // The local filename depends on the uuid
+        $dir_1 = substr($uuid, 0, 1);
+        $dir_2 = substr($uuid, 1, 1);
+        $dir_3 = substr($uuid, 2, 1);
+        $image->setLocalFileName( $dir_1.'/'.$dir_2.'/'.$dir_3.'/Image_'.$uuid.'.'.$extension );
+
         // Because images are no longer encrypted...the encrypt_key property is set to this, pending future removal
         $image->setEncryptKey('no longer used');
         // The original_checksum property is also left blank...it'll be set after encryption, to let
@@ -1445,7 +1490,7 @@ class EntityCreationService
         $image->setCreated($created);
         $image->setCreatedBy($user);
 
-        // Done with the file entity, for now
+        // Done with the image entity, for now
         $this->em->persist($image);
 
 
@@ -1480,14 +1525,13 @@ class EntityCreationService
 
 
     /**
-     * Creates resized versions of the given Image.
+     * Creates resized versions of the given image.
      *
-     * IMPORTANT: The localFilename, encryptKey, and originalChecksum properties will NOT be
-     *  correctly set in the returned Image.  The encryption processes will need to be run in order
-     *  to set them correctly.
+     * IMPORTANT: The filesize and originalChecksum properties will NOT be correctly set in the
+     * returned File entity. The caller MUST set them correctly.
      *
      * @param Image $original_image
-     * @param string $filepath The path to the unencrypted original (source) image on the server
+     * @param string $filepath The path to the original (source) image on the server
      * @param bool $overwrite_existing If true, locate and overwrite $original_image's existing
      *                                 resized Image entities, instead of creating new ones
      *
@@ -1514,7 +1558,9 @@ class EntityCreationService
 
 
         // ----------------------------------------
-        // Need to create/overwrite one Image per ImageSize entity for this Datafield
+        // Need to create/overwrite one Image entity per ImageSize entity for this Datafield
+        $conn = $this->em->getConnection();
+
         /** @var ImageSizes[] $image_sizes */
         $image_sizes = $original_image->getDataField()->getImageSizes();
         foreach ($image_sizes as $image_size) {
@@ -1522,9 +1568,9 @@ class EntityCreationService
                 /* do nothing */
             }
             else {
-                // Get the resized Image, or create one if it doesn't exist
                 $resized_image = null;
                 if ( isset($existing_resizes[$image_size->getId()]) ) {
+                    // If the resized image is getting overwritten, then save it for later
                     $resized_image = $existing_resizes[$image_size->getId()];
                 }
                 else {
@@ -1535,26 +1581,50 @@ class EntityCreationService
                     $resized_image->setParent($original_image);
                     $resized_image->setImageSize($image_size);
                     $resized_image->setOriginal(false);
-                    $resized_image->setUniqueId( $this->uuid_service->generateImageUniqueId() );
 
                     // ...and reset the properties that will change once the original image gets resized
-                    $resized_image->setLocalFileName('');
-                    $resized_image->setEncryptKey('');
+                    $resized_image->setEncryptKey('no longer used');
                     $resized_image->setOriginalChecksum('');
 
                     $resized_image->setImageWidth(0);
                     $resized_image->setImageHeight(0);
 
-                    // Persist and flush the new image, since the database ID will be needed
+                    // ODR originally stored the (un)encrypted images on the server by their id...but after the
+                    //  removal of encryption, they were changed to being stored by uuid instead.  Unfortunately,
+                    //  that means the uuid MUST be unique...instead of just "almost certainly"
+                    $uuid = '';
+                    // ...also, new uuids can't collide with uuids from deleted images either
+                    $query = 'SELECT i.id FROM odr_image i WHERE i.unique_id = :unique_id';
+
+                    $count = 0;
+                    do {
+                        $count++;
+                        $uuid = $this->uuid_service->generateImageUniqueId();
+                        $params = ['unique_id' => $uuid];
+                        $results = $conn->executeQuery($query, $params);
+                        if ( $results->rowCount() == 0 )
+                            break;
+                    } while ($count < 25);
+                    if ( $count >= 25 )
+                        throw new ODRException('Encountered infinite loop while attempting to locate uuid for new resized image???');
+
+                    $resized_image->setUniqueId($uuid);
+
+                    // The local filename depends on the uuid
+                    $dir_1 = substr($uuid, 0, 1);
+                    $dir_2 = substr($uuid, 1, 1);
+                    $dir_3 = substr($uuid, 2, 1);
+                    $resized_image->setLocalFileName( $dir_1.'/'.$dir_2.'/'.$dir_3.'/Image_'.$uuid.'.'.$resized_image->getExt() );
+
+                    // Persist and flush the new image, since the uuid will be needed...
                     $this->em->persist($resized_image);
                     $this->em->flush();
                 }
 
-                // Create a copy of the original image and ensure it's named in "Image_<id>.<ext>"
-                //  format, so that the crypto bundle uses that same format inside the encryption
-                //  directory
+                // Create a copy of the original image and rename it to the final "Image_<uuid>.<ext>"
+                //  format
                 $dirname = pathinfo($filepath, PATHINFO_DIRNAME);
-                $new_filename = 'Image_'.$resized_image->getId().'.'.$resized_image->getExt();
+                $new_filename = $resized_image->getFilename();
                 copy($filepath, $dirname.'/'.$new_filename);
 
                 // TODO - ?
@@ -1586,9 +1656,6 @@ class EntityCreationService
                 $resized_image->setImageHeight($image_height);
                 $this->em->persist($resized_image);
                 $this->em->flush();
-
-                // NOTE - at this time, the encryptKey and the localFilename properties of the
-                //  resized image are still blank
 
                 // Store the newly resized image in order to return it later
                 $existing_resizes[ $image_size->getId() ] = $resized_image;

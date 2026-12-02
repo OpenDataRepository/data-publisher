@@ -34,13 +34,14 @@ use ODR\AdminBundle\Component\Service\CacheService;
 use ODR\AdminBundle\Component\Service\DatabaseInfoService;
 use ODR\AdminBundle\Component\Service\DatafieldInfoService;
 use ODR\AdminBundle\Component\Service\FieldtypeMigrationService;
-use ODR\AdminBundle\Component\Service\ODRUploadService;
+use ODR\AdminBundle\Component\Service\ODRFileService;
 use ODR\AdminBundle\Component\Service\PermissionsManagementService;
 use ODR\AdminBundle\Component\Service\SortService;
 use ODR\AdminBundle\Component\Utility\ValidUtility;
 // Symfony
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+
 class ReportsController extends ODRCustomController
 {
 
@@ -61,7 +62,7 @@ class ReportsController extends ODRCustomController
         private readonly DatafieldInfoService $datafield_info_service,
         private readonly FieldtypeMigrationService $fieldtype_migration_service,
         private readonly SortService $sort_service,
-        private readonly ODRUploadService $upload_service
+        private readonly ODRFileService $odr_file_service
     ) {
         parent::__construct($clone_theme_service, $database_info_service, $datarecord_info_service, $datatree_info_service, $entity_meta_modify_service, $render_service, $tab_helper_service, $permissions_management_service, $table_theme_helper_service, $theme_info_service, $search_service, $search_key_service);
     }
@@ -1961,6 +1962,7 @@ class ReportsController extends ODRCustomController
 
 
     /**
+     * @deprecated
      * Returns a simple JSON array of progress made towards decrypting a given file.
      * TODO - allow for images as well?
      *
@@ -2236,8 +2238,8 @@ class ReportsController extends ODRCustomController
             /** @var \Doctrine\ORM\EntityManager $em */
             $em = $this->container->get('doctrine')->getManager();
 
-            /** @var ODRUploadService $odr_upload_service */
-            $odr_upload_service = $this->upload_service;
+            /** @var ODRFileService $odr_file_service */
+            $odr_file_service = $this->odr_file_service;
 
 
             /** @var File $file */

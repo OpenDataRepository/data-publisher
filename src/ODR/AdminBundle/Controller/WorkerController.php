@@ -15,8 +15,6 @@
 
 namespace ODR\AdminBundle\Controller;
 
-use ODR\OpenRepository\GraphBundle\Component\Service\AMCSDUpdateService;
-
 // Entities
 use ODR\AdminBundle\Entity\DataFields;
 use ODR\AdminBundle\Entity\DataRecord;
@@ -55,6 +53,7 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+
 class WorkerController extends ODRCustomController
 {
 
@@ -71,7 +70,6 @@ class WorkerController extends ODRCustomController
         $theme_info_service,
         $search_service,
         $search_key_service,
-        private readonly AMCSDUpdateService $amcsd_update_service,
         private readonly CacheService $cache_service,
         private readonly CloneTemplateService $clone_template_service,
         private readonly CryptoService $crypto_service,
@@ -1442,86 +1440,6 @@ $ret .= '  Set current to '.$count."\n";
 
         $response = new Response(json_encode($return));
         $response->headers->set('Content-Type', 'application/json');
-        return $response;
-    }
-
-    /**
-     * Triggers the AMCSD Update process chain
-     *
-     * @param Request $request
-     * @return Response
-     */
-    public function amcsdupdatetriggerAction(Request $request)
-    {
-        $return = [];
-        $return['r'] = 0;
-        $return['t'] = '';
-        $return['d'] = '';
-
-        try {
-            // --------------------
-            // Determine user privileges
-            /** @var ODRUser $user */
-            $user = $this->container->get('security.token_storage')->getToken()?->getUser() ?? 'anon.';
-            if ( !$user->hasRole('ROLE_SUPER_ADMIN') )
-                throw new ODRForbiddenException();
-
-            if ( $this->getParameter('kernel.environment') !== 'dev' )
-                throw new ODRForbiddenException();
-            // --------------------
-
-//            /** @var AMCSDUpdateService $amcsd_update_service */
-//            $amcsd_update_service = $this->amcsd_update_service;
-//            $amcsd_update_service->amcsdupdateAction(2, null);
-//            throw new ODRException('do not continue');
-
-            /** @var Pheanstalk $pheanstalk */
-            $pheanstalk = $this->container->get('pheanstalk');
-            $redis_prefix = $this->getParameter('memcached_key_prefix');
-            $api_key = $this->getParameter('beanstalk_api_key');
-
-
-            // Not sure what state the server was left in, so wipe the jobs off of it
-            // TODO - probably need to test this on prod before just blindly using it
-            $tubes = $pheanstalk->listTubes();
-            foreach ($tubes as $tube) {
-                /** @var Pheanstalk\Response\ArrayResponse $ret */
-                $ret = $pheanstalk->statsTube($tube);
-                $tmp = $ret->getArrayCopy();
-                $job_count = $tmp['total-jobs'];
-                for ($i = $job_count; $i > 0; $i--) {
-                    $job = $pheanstalk->watch($tube)->ignore('default')->reserve();
-                    $pheanstalk->delete($job);
-                }
-            }
-
-            // Insert the new job into the queue
-            $priority = 1024;   // should be roughly default priority
-            $payload = json_encode(
-                [
-                    "user_id" => $user->getId(),
-                    "redis_prefix" => $redis_prefix,
-                    "api_key" => $api_key,
-                ]
-            );
-
-            $delay = 1;
-            $pheanstalk->useTube('amcsd_1_parse')->put($payload, $priority, $delay);
-//            $pheanstalk->useTube('amcsd_2_decrypt')->put($payload, $priority, $delay);
-//            $pheanstalk->useTube('amcsd_3_diff')->put($payload, $priority, $delay);
-//            $pheanstalk->useTube('amcsd_4_references')->put($payload, $priority, $delay);
-//            $pheanstalk->useTube('amcsd_5_update')->put($payload, $priority, $delay);
-        }
-        catch (\Exception $e) {
-            $source = 0xe5ca8383;
-            if ($e instanceof ODRException)
-                throw new ODRException($e->getMessage(), $e->getStatusCode(), $e->getSourceCode($source), $e);
-            else
-                throw new ODRException($e->getMessage(), 500, $source, $e);
-        }
-
-        $response = new Response(json_encode($return));
-        $response->headers->set('Content-Type', 'text/html');
         return $response;
     }
 

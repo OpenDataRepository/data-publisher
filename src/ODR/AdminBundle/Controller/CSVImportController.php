@@ -59,7 +59,7 @@ use ODR\AdminBundle\Component\Service\DatarecordInfoService;
 use ODR\AdminBundle\Component\Service\DatatreeInfoService;
 use ODR\AdminBundle\Component\Service\EntityCreationService;
 use ODR\AdminBundle\Component\Service\EntityMetaModifyService;
-use ODR\AdminBundle\Component\Service\ODRUploadService;
+use ODR\AdminBundle\Component\Service\ODRFileService;
 use ODR\AdminBundle\Component\Service\PermissionsManagementService;
 use ODR\AdminBundle\Component\Service\SortService;
 use ODR\AdminBundle\Component\Service\TagHelperService;
@@ -80,7 +80,6 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use ODR\AdminBundle\Component\Utility\ODRCsvReader as CsvReader;
 // ForceUTF8
 use \ForceUTF8\Encoding;
-
 
 class CSVImportController extends ODRCustomController
 {
@@ -104,7 +103,7 @@ class CSVImportController extends ODRCustomController
         private readonly SortService $sort_service,
         private readonly TagHelperService $tag_helper_service,
         private readonly TrackedJobService $tracked_job_service,
-        private readonly ODRUploadService $upload_service,
+        private readonly ODRFileService $odr_file_service,
         private readonly UUIDService $uuid_service
     ) {
         parent::__construct($clone_theme_service, $database_info_service, $datarecord_info_service, $datatree_info_service, $entity_meta_modify_service, $render_service, $tab_helper_service, $permissions_management_service, $table_theme_helper_service, $theme_info_service, $search_service, $search_key_service);
@@ -3415,8 +3414,8 @@ print_r($new_mapping);
             $sort_service = $this->sort_service;
             /** @var TagHelperService $tag_helper_service */
             $tag_helper_service = $this->tag_helper_service;
-            /** @var ODRUploadService $upload_service */
-            $upload_service = $this->upload_service;
+            /** @var ODRFileService $odr_file_service */
+            $odr_file_service = $this->odr_file_service;
             /** @var LoggerInterface $logger */
             $logger = $this->container->get('logger');
 

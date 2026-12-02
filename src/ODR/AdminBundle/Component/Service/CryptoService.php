@@ -100,6 +100,7 @@ class CryptoService
 
 
     /**
+     * @deprecated
      * Wrapper function to set up decryption of a specific File.  The caller is responsible for
      * deleting decrypted versions of non-public Files off the server afterwards.
      *
@@ -174,6 +175,7 @@ class CryptoService
 
 
     /**
+     * @deprecated
      * Wrapper function to set up decryption of a specific Image.  The caller is responsible for
      * deleting decrypted versions of non-public Images off the server afterwards.
      *
@@ -246,6 +248,7 @@ class CryptoService
 
 
     /**
+     * @deprecated
      * Decrypts a File/Image and stores it in the specified zip archive.
      *
      * @param string $object_type Either 'file' or 'image'
@@ -319,6 +322,7 @@ class CryptoService
 
 
     /**
+     * @deprecated
      * Does the work of decrypting a File or Image.
      *
      * @param string $crypto_chunk_dir The directory containing the encoded chunk files
@@ -679,5 +683,149 @@ class CryptoService
         }
 
         rmdir($basedir);
+    }
+
+
+    /**
+     * ...rather than force the server down for hours while it decrypts nearly 300k files/images, I'm
+     * going to instead give it the ability to silently decrypt files/images into their newer
+     * locations.
+     *
+     * Once all files/images are guaranteed to be decrypted, then this function can probably get moved
+     * into ODRFileService instead.
+     *
+     * @param File|array $file
+     * @param null|string $type either 'protected' or 'accessible'
+     * @return string
+     */
+    public function getFileDownloadPath($file, $type = null)
+    {
+        $file_id = $filename = $filepath = $is_public = null;
+        if ( $file instanceof File ) {
+            $file_id = $file->getId();
+            $filename = $file->getFilename();
+            $filepath = $file->getLocalFileName();
+            $is_public = $file->isPublic();
+        }
+        else if ( is_array($file) ){
+            $file_id = $file['id'];
+            $filepath = $file['localFileName'];
+            $filename = substr($filepath, 6);
+
+            $public_date = ($file['fileMeta']['publicDate'])->format('Y-m-d H:i:s');
+            $is_public = false;
+            if ( $public_date !== '2200-01-01 00:00:00' )
+                $is_public = true;
+        }
+
+        if ( is_null($file_id) || is_null($filename) || is_null($filepath) || is_null($is_public) )
+            throw new ODRBadRequestException('CryptoService::getFileDownloadPath() called with bad argument');
+
+        $protected_filepath = $this->odr_crypto_dir.'/'.$filepath;
+        $accessible_filepath = $this->odr_files_directory.'/'.$filepath;
+
+        // If the file still only exists in encrypted format, then fix that
+        if ( !file_exists($protected_filepath) )
+            self::decryptFile($file_id, $filename);
+
+        if ( !$is_public ) {
+            // If the file isn't public, then might as well ensure the symlink does not exist
+            if ( file_exists($accessible_filepath) )
+                unlink($accessible_filepath);
+        }
+        else {
+            // If the file is public, then might as well ensure the symlink exists
+            if ( !file_exists($accessible_filepath) )
+                symlink($protected_filepath, $accessible_filepath);
+        }
+
+        // If the caller wants a specific type of path, then return that...even if it might not
+        //  necessarily exist
+        if ( $type === 'protected' ) {
+            return $protected_filepath;
+        }
+        else if ( $type === 'accessible' ) {
+            return $accessible_filepath;
+        }
+        else if ( !$is_public ) {
+            // Non-public files should be read from the non-web-accessible directory
+            return $protected_filepath;
+        }
+        else {
+            // Public files can use the symlink in the web-accessible directory
+            return $accessible_filepath;
+        }
+    }
+
+
+    /**
+     * ...rather than force the server down for hours while it decrypts nearly 300k files/images, I'm
+     * going to instead give it the ability to silently decrypt files/images into their newer
+     * locations.
+     *
+     * Once all files/images are guaranteed to be decrypted, then this function can probably get moved
+     * into ODRFileService instead.
+     *
+     * @param Image|array $image
+     * @param null|string $type either 'protected' or 'accessible'
+     * @return string
+     */
+    public function getImageDownloadPath($image, $type = null)
+    {
+        $image_id = $filename = $filepath = $is_public = null;
+        if ( $image instanceof Image ) {
+            $image_id = $image->getId();
+            $filename = $image->getFilename();
+            $filepath = $image->getLocalFileName();
+            $is_public = $image->isPublic();
+        }
+        else if ( is_array($image) ) {
+            $image_id = $image['id'];
+            $filepath = $image['localFileName'];
+            $filename = substr($filepath, 6);
+
+            $public_date = ($image['parent']['imageMeta']['publicDate'])->format('Y-m-d H:i:s');
+            $is_public = false;
+            if ( $public_date !== '2200-01-01 00:00:00' )
+                $is_public = true;
+        }
+
+        if ( is_null($image_id) || is_null($filename) || is_null($filepath) || is_null($is_public) )
+            throw new ODRBadRequestException('CryptoService::getImageDownloadPath() called with bad argument');
+
+        $protected_filepath = $this->odr_crypto_dir.'/'.$filepath;
+        $accessible_filepath = $this->odr_images_directory.'/'.$filepath;
+
+        // If the file still only exists in encrypted format, then fix that
+        if ( !file_exists($protected_filepath) )
+            self::decryptImage($image_id, $filename);
+
+        if ( !$is_public ) {
+            // If the file isn't public, then might as well ensure the symlink does not exist
+            if ( file_exists($accessible_filepath) )
+                unlink($accessible_filepath);
+        }
+        else {
+            // If the file is public, then might as well ensure the symlink exists
+            if ( !file_exists($accessible_filepath) )
+                symlink($protected_filepath, $accessible_filepath);
+        }
+
+        // If the caller wants a specific type of path, then return that...even if it might not
+        //  necessarily exist
+        if ( $type === 'protected' ) {
+            return $protected_filepath;
+        }
+        else if ( $type === 'accessible' ) {
+            return $accessible_filepath;
+        }
+        else if ( !$is_public ) {
+            // Non-public files should be read from the non-web-accessible directory
+            return $protected_filepath;
+        }
+        else {
+            // Public files can use the symlink in the web-accessible directory
+            return $accessible_filepath;
+        }
     }
 }

@@ -79,7 +79,7 @@ use ODR\AdminBundle\Component\Service\DatatypeExportService;
 use ODR\AdminBundle\Component\Service\EntityCreationService;
 use ODR\AdminBundle\Component\Service\EntityDeletionService;
 use ODR\AdminBundle\Component\Service\EntityMetaModifyService;
-use ODR\AdminBundle\Component\Service\ODRUploadService;
+use ODR\AdminBundle\Component\Service\ODRFileService;
 use ODR\AdminBundle\Component\Service\ODRUserGroupMangementService;
 use ODR\AdminBundle\Component\Service\PermissionsManagementService;
 use ODR\AdminBundle\Component\Service\SortService;
@@ -130,7 +130,7 @@ class APIController extends ODRCustomController
         private readonly SortService $sort_service,
         private readonly StatisticsService $statistics_service,
         private readonly TagHelperService $tag_helper_service,
-        private readonly ODRUploadService $upload_service,
+        private readonly ODRFileService $odr_file_service,
         private readonly ODRUserGroupMangementService $user_group_management_service,
         private readonly UUIDService $uuid_service
     ) {
@@ -6183,8 +6183,8 @@ class APIController extends ODRCustomController
             $ec_service = $this->entity_creation_service;
             /** @var EntityDeletionService $ed_service */
             $ed_service = $this->entity_deletion_service;
-            /** @var ODRUploadService $odr_upload_service */
-            $odr_upload_service = $this->upload_service;
+            /** @var ODRFileService $odr_file_service */
+            $odr_file_service = $this->odr_file_service;
             /** @var PermissionsManagementService $pm_service */
             $pm_service = $this->permissions_management_service;
             /** @var LoggerInterface $logger */
@@ -6326,7 +6326,7 @@ class APIController extends ODRCustomController
                 $current_folder = '';
 
                 // Regardless of whether the file is "local" or not, it needs to get moved to this
-                //  directory so that ODRUploadService can find it
+                //  directory so that ODRFileService can find it
                 $destination_folder = $this->getParameter('odr_tmp_directory') . '/user_' . $user->getId() . '/chunks/completed';
                 if (!file_exists($destination_folder))
                     mkdir($destination_folder, 0777, true);

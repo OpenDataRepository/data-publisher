@@ -20,7 +20,7 @@
  *
  * Unsurprisingly then, this plugin has to do many terrible things to ODR.  The plugin has to be able
  * to read and modify uploaded files prior to encryption (see FilePreEncryptEvent), and it also needs
- * to be able to modify this header in the future (see ODRUploadService::replaceExistingFile()).
+ * to be able to modify this header in the future {@see ODRFileService::replaceExistingFile()}.
  *
  * The contents of this header need to (at least partially) come from "relevant fields"...but these
  * fields aren't guaranteed to be in the same database, so the plugin has to go out of its way to
@@ -72,7 +72,7 @@ use ODR\AdminBundle\Component\Service\DatabaseInfoService;
 use ODR\AdminBundle\Component\Service\DatarecordInfoService;
 use ODR\AdminBundle\Component\Service\DatatreeInfoService;
 use ODR\AdminBundle\Component\Service\EntityDeletionService;
-use ODR\AdminBundle\Component\Service\ODRUploadService;
+use ODR\AdminBundle\Component\Service\ODRFileService;
 use ODR\OpenRepository\GraphBundle\Plugins\DatafieldHeaderPluginInterface;
 use ODR\OpenRepository\GraphBundle\Plugins\PluginSettingsDialogOverrideInterface;
 use ODR\OpenRepository\GraphBundle\Plugins\MassEditTriggerEventInterface;
@@ -92,7 +92,7 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
      * @param DatarecordInfoService $datarecord_info_service
      * @param DatatreeInfoService $datatree_info_service
      * @param EntityDeletionService $entity_deletion_service
-     * @param ODRUploadService $upload_service
+     * @param ODRFileService $odr_file_service
      * @param string $odr_tmp_directory
      * @param \Twig\Environment $templating
      * @param LoggerInterface $logger
@@ -104,7 +104,7 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
         private readonly DatarecordInfoService $datarecord_info_service,
         private readonly DatatreeInfoService $datatree_info_service,
         private readonly EntityDeletionService $entity_deletion_service,
-        private readonly ODRUploadService $upload_service,
+        private readonly ODRFileService $odr_file_service,
         private readonly string $odr_tmp_directory,
         private readonly \Twig\Environment $templating,
         private readonly LoggerInterface $logger
