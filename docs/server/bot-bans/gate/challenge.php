@@ -2,7 +2,7 @@
 
 /**
  * Open Data Repository Data Publisher
- * ODR gate: the reCAPTCHA challenge
+ * ODR gate: the challenge (Google reCAPTCHA or Cloudflare Turnstile)
  * (C) 2026 by Nathan Stone (nate.stone@opendatarepository.org)
  * Released under the GPLv2
  *
@@ -12,20 +12,30 @@
  * small script, which is the point when bots are the ones asking.
  *
  * GET (or anything without an answer): show the challenge, 403, logged gate=challenge.
- * POST with an answer: check it with Google.  Right -> set the pass cookie and send the visitor
+ * POST with an answer: check it with whoever set it.  Right -> set the pass cookie and send the visitor
  *   back to their url (303, gate=solved).  Wrong -> the challenge again (gate=challenge-failed).
  *   No answer at all -> the challenge again (gate=challenge-empty): Continue pressed without
- *   ticking the box, or the box never loaded.  Google unreachable -> the challenge again, logged
- *   gate=challenge-google-unreachable, which fail2ban doesn't count: that's our outage, not the
- *   visitor's fault.
+ *   ticking the box, or the box never loaded.  Google or Cloudflare unreachable, or refusing our
+ *   own secret -> the challenge again, logged gate=challenge-unreachable, which fail2ban doesn't
+ *   count: that's our problem, not the visitor's fault.
  * A form of the visitor's (any other POST, e.g. a login whose pass stopped working because their
  *   address changed): the challenge, saying the form wasn't sent (gate=challenge-form).  Nothing in
  *   it is kept or shown.
  * The separate values are so the log shows who answers and who never does (BAN_SYSTEM.md); the
  *   odr-challenge jail counts all four alike.
+ * Which check: "provider" in gate.ini, or in the site's own gate_branding.ini.  "fallback" is a
+ *   second one, offered when the first doesn't load, reports an error, or is answered and not
+ *   accepted.  An answer to either is good, and the pass cookie is the same whichever it was, so
+ *   switching asks nobody again.  The X-ODR-Gate-Check header (check= in the monitor log) says
+ *   which one was shown, or answered.
+ * Turnstile usually needs no click, so its page sends itself once the check passes -- but not
+ *   twice in a row in the same tab: a browser that doesn't keep the pass cookie would otherwise go
+ *   round for ever, and be banned for it (odr_gate_script()).
  * reCAPTCHA is loaded and checked through www.recaptcha.net, not www.google.com: the same service,
  *   at the address Google provides for where google.com is blocked (mainland China, where we have
  *   researchers).  From google.com the box never appears there, and Continue sends nothing.
+ *   Cloudflare only supports Turnstile in mainland China for Enterprise customers, so for those
+ *   visitors the fallback matters.
  *   Once solved, back to the page the form was on (from the Referer, this site only), to send it
  *   again; without one, to the url as above.
  * /odr-gate/challenge.php?logo: the site's logo (gate=gate-logo), which has to be served from
@@ -58,12 +68,15 @@ if ( strpos($path, '/odr-gate/') === 0 && isset($_GET['logo']) )
     odr_gate_serve_logo($site_dir, $brand);
 
 $config = @parse_ini_file($config_file);
-foreach (array('recaptcha_site_key', 'recaptcha_secret', 'pass_secret') as $key) {
-    if ( !is_array($config) || empty($config[$key]) || strpos($config[$key], 'REPLACE') === 0 ) {
-        error_log('odr-gate: '.$config_file.' is missing or has no '.$key);
-        odr_gate_respond(503, 'gate-misconfigured', $brand,
-            '<h1>Temporarily unavailable</h1><p>Please try again in a few minutes.</p>');
-    }
+if ( !is_array($config) )
+    $config = array();
+// The checks this site uses, the one to show first
+$checks = odr_gate_checks($config, $brand, $config_file);
+if ( count($checks) === 0 || !odr_gate_is_set($config, 'pass_secret') ) {
+    error_log('odr-gate: '.$config_file.' is missing, or has no '
+        .( count($checks) === 0 ? 'keys for the check it names' : 'pass_secret' ));
+    odr_gate_respond(503, 'gate-misconfigured', $brand,
+        '<h1>Temporarily unavailable</h1><p>Please try again in a few minutes.</p>');
 }
 $pass_hours = isset($config['pass_hours']) ? max(1, (int)$config['pass_hours']) : 96;
 
@@ -103,12 +116,21 @@ if ( $scope !== '' && $bare_host !== strtolower($scope)
 
 // ----------------------------------------
 if ( ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['odr_gate']) ) {
-    $token = isset($_POST['g-recaptcha-response']) ? (string)$_POST['g-recaptcha-response'] : '';
-    if ( $token === '' )
-        odr_gate_challenge($config['recaptcha_site_key'], $uri, $brand, 'challenge-empty',
-            'Please tick the &ldquo;I&rsquo;m not a robot&rdquo; box, then press Continue. If no box '
-            .'appears, reload this page.', $form);
-    $verdict = odr_gate_verify($config['recaptcha_secret'], $token, $ip);
+    // Whichever check was answered.  Only one this site uses counts.
+    $answered = null;
+    $token = '';
+    foreach ($checks as $name => $check) {
+        if ( isset($_POST[$check['field']]) && is_string($_POST[$check['field']]) && $_POST[$check['field']] !== '' ) {
+            $answered = $name;
+            $token = $_POST[$check['field']];
+            break;
+        }
+    }
+    if ( $answered === null )
+        odr_gate_challenge($checks, $uri, $brand, 'challenge-empty',
+            'Please complete the check below (tick the box, if there is one), then press Continue. '
+            .'If no box appears, reload this page.', $form);
+    $verdict = odr_gate_verify($checks[$answered], $token, $ip);
 
     if ( $verdict === true ) {
         // Expiry on Apache's clock (odr_gate_now is %{TIME}, handed over by the rewrite), so the
@@ -133,51 +155,135 @@ if ( ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['odr_gate'
             $cookie['domain'] = $scope;
         setcookie(( $scope !== '' ? 'odr_shared_pass' : 'odr_pass' ), $expiry.'-'.$signature, $cookie);
         header('X-ODR-Gate: solved');
+        header('X-ODR-Gate-Check: '.$answered);
         header('Cache-Control: no-store');
         header('Location: '.( $form['return'] !== '' ? $form['return'] : $uri ), true, 303);
         exit;
     }
 
+    // Not accepted: the other check first this time, if there is one -- the one they answered may
+    //  not be working at all (a wrong secret, say).  Logged against the one they answered.
+    $next = array_diff_key($checks, array($answered => true)) + $checks;
     if ( $verdict === null )
-        odr_gate_challenge($config['recaptcha_site_key'], $uri, $brand, 'challenge-google-unreachable',
-            'We couldn&rsquo;t reach the verification service. Please try again.', $form);
+        odr_gate_challenge($next, $uri, $brand, 'challenge-unreachable',
+            'We couldn&rsquo;t reach the verification service. Please try again.', $form, $answered);
 
-    odr_gate_challenge($config['recaptcha_site_key'], $uri, $brand, 'challenge-failed', 'That didn&rsquo;t work. Please try again.', $form);
+    odr_gate_challenge($next, $uri, $brand, 'challenge-failed', 'That didn&rsquo;t work. Please try again.', $form, $answered);
 }
 
 // Shown the challenge: just asked for a page, or sent one of the site's forms
-odr_gate_challenge($config['recaptcha_site_key'], $uri, $brand,
+odr_gate_challenge($checks, $uri, $brand,
     ( $method === 'POST' ? 'challenge-form' : 'challenge' ), null, $form);
 
 
 // ------------------------------------------------------------------------------------------------
 
 /**
- * Asks Google whether a reCAPTCHA answer is right.
+ * The checks the gate knows how to show and verify.
  *
- * @return bool|null  true or false, or null when Google couldn't be asked
+ * field: the form field its answer arrives in; class: what its script turns into the widget;
+ * global: what its script defines, i.e. how the page can tell it loaded; auto: usually passes
+ * without a click, so the page can send itself.
  */
-function odr_gate_verify($secret, $token, $ip)
+function odr_gate_check_types()
 {
-    // recaptcha.net rather than google.com: see the top of this file
-    $ch = curl_init('https://www.recaptcha.net/recaptcha/api/siteverify');
+    return array(
+        'recaptcha' => array(
+            'field' => 'g-recaptcha-response',
+            'class' => 'g-recaptcha',
+            'global' => 'grecaptcha',
+            // recaptcha.net rather than google.com: see the top of this file
+            'script' => 'https://www.recaptcha.net/recaptcha/api.js',
+            'verify' => 'https://www.recaptcha.net/recaptcha/api/siteverify',
+            'auto' => false,
+        ),
+        'turnstile' => array(
+            'field' => 'cf-turnstile-response',
+            'class' => 'cf-turnstile',
+            'global' => 'turnstile',
+            'script' => 'https://challenges.cloudflare.com/turnstile/v0/api.js',
+            'verify' => 'https://challenges.cloudflare.com/turnstile/v0/siteverify',
+            'auto' => true,
+        ),
+    );
+}
+
+
+function odr_gate_is_set($config, $key)
+{
+    return isset($config[$key]) && trim((string)$config[$key]) !== '' && strpos((string)$config[$key], 'REPLACE') !== 0;
+}
+
+
+/**
+ * The checks this site uses, by name, with their keys: the provider, then the fallback.  One
+ * without keys is left out (and logged, if it's the provider), so a half-finished switch shows
+ * the other check rather than closing the site.
+ *
+ * NOTE: odr-gate (the installer) works this out the same way, in gate_checks()
+ */
+function odr_gate_checks($config, $brand, $config_file)
+{
+    $types = odr_gate_check_types();
+    $provider = strtolower(trim((string)( $brand['provider'] !== '' ? $brand['provider'] : ( $config['provider'] ?? 'recaptcha' ) )));
+    if ( !isset($types[$provider]) ) {
+        if ( $provider !== '' )
+            error_log('odr-gate: unknown provider "'.$provider.'", using recaptcha');
+        $provider = 'recaptcha';
+    }
+    // Unset means recaptcha, so switching to turnstile keeps it as the fallback.  An unquoted
+    //  none in an ini file is read as '', which isn't a check either.
+    $fallback = strtolower(trim((string)( $config['fallback'] ?? 'recaptcha' )));
+
+    $checks = array();
+    foreach (array_unique(array($provider, $fallback)) as $name) {
+        if ( !isset($types[$name]) )
+            continue;
+        if ( odr_gate_is_set($config, $name.'_site_key') && odr_gate_is_set($config, $name.'_secret') )
+            $checks[$name] = $types[$name] + array('site_key' => $config[$name.'_site_key'], 'secret' => $config[$name.'_secret']);
+        else if ( $name === $provider )
+            error_log('odr-gate: '.$config_file.' has no '.$name.'_site_key and '.$name.'_secret');
+    }
+    return $checks;
+}
+
+
+/**
+ * Asks Google or Cloudflare whether an answer is right.  Both take the same request and give the
+ * same reply.
+ *
+ * @return bool|null  true or false, or null when that's not known for reasons of ours: they
+ *                    couldn't be reached, or didn't accept our secret
+ */
+function odr_gate_verify($check, $token, $ip)
+{
+    $ch = curl_init($check['verify']);
     curl_setopt_array($ch, array(
         CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => http_build_query(array('secret' => $secret, 'response' => $token, 'remoteip' => $ip)),
+        CURLOPT_POSTFIELDS => http_build_query(array('secret' => $check['secret'], 'response' => $token, 'remoteip' => $ip)),
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_TIMEOUT => 8,
     ));
     $body = curl_exec($ch);
     $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $error = curl_error($ch);
     curl_close($ch);
 
-    if ( $body === false || $status !== 200 )
+    // NOTE: Cloudflare says what's wrong in the body of a 400, so the status isn't checked first
+    $answer = ( $body === false ) ? null : json_decode($body, true);
+    if ( !is_array($answer) || !isset($answer['success']) ) {
+        error_log('odr-gate: no usable answer from '.$check['verify'].' (HTTP '.$status.') '.$error);
         return null;
-    $answer = json_decode($body, true);
-    if ( !is_array($answer) || !isset($answer['success']) )
-        return null;
+    }
+    if ( $answer['success'] === true )
+        return true;
 
-    return $answer['success'] === true;
+    $codes = array_map('strval', (array)( $answer['error-codes'] ?? array() ));
+    if ( count(array_intersect($codes, array('missing-input-secret', 'invalid-input-secret', 'internal-error'))) > 0 ) {
+        error_log('odr-gate: '.$check['verify'].' says '.implode(', ', $codes));
+        return null;
+    }
+    return false;
 }
 
 
@@ -202,6 +308,8 @@ function odr_gate_branding($site_dir, $host)
             .'confirm they\'re human. It only takes a moment, and you won\'t be asked again for a while.',
         'footer' => '',
         'footer_link' => '',
+        // not looks, but per site like the rest: this site's check, instead of gate.ini's
+        'provider' => '',
     );
 
     $file = ( $site_dir === '' ) ? '' : $site_dir.'/app/config/gate_branding.ini';
@@ -285,10 +393,13 @@ function odr_gate_serve_logo($site_dir, $brand)
 /**
  * Shows the challenge and stops.
  *
+ * @param array $checks   the checks to offer, the one to show first (odr_gate_checks())
+ * @param string|null $message  what went wrong with their last answer, or null
  * @param array $form  interrupted: a form of the visitor's was stopped here; return: the page it
  *                     was on, to go back to (or '')
+ * @param string|null $answered  the check they just answered, when that isn't the one shown
  */
-function odr_gate_challenge($site_key, $uri, $brand, $outcome, $message, $form)
+function odr_gate_challenge($checks, $uri, $brand, $outcome, $message, $form, $answered = null)
 {
     $note = ( $message === null ) ? '' : '<p class="note">'.$message.'</p>';
 
@@ -305,19 +416,87 @@ function odr_gate_challenge($site_key, $uri, $brand, $outcome, $message, $form)
             .'<input type="hidden" name="odr_gate_return" value="'.odr_gate_h($form['return']).'">';
     }
 
+    $names = array_keys($checks);
+    $check = $checks[$names[0]];
+    $other = isset($names[1]) ? $checks[$names[1]] : null;
+    // Sends itself only on a first look: after an answer that wasn't accepted, or a form that was
+    //  stopped (the visitor should get to read that), they press Continue
+    $auto = ( $check['auto'] && $message === null && !$form['interrupted'] );
+
+    header('X-ODR-Gate-Check: '.( $answered !== null ? $answered : $names[0] ));
     odr_gate_respond(403, $outcome, $brand,
         '<h1>Confirm you are human</h1>'
         .'<p>'.odr_gate_h($brand['message']).'</p>'
         .$interrupted
         .$note
-        .'<form method="post" action="'.odr_gate_h($uri).'">'
+        .'<noscript><p class="note">This check needs JavaScript. Please turn it on and reload this page.</p></noscript>'
+        .'<p class="note" id="odr-gate-cookies" hidden>If you keep coming back to this page, your browser may be '
+            .'blocking cookies. This site needs one to remember that you passed.</p>'
+        .'<p class="note" id="odr-gate-stuck" hidden>The check didn&rsquo;t load. Please reload this page. If that doesn&rsquo;t '
+            .'help, something on your network or in your browser may be blocking it.</p>'
+        .'<form method="post" id="odr-gate-form" action="'.odr_gate_h($uri).'">'
         .'<input type="hidden" name="odr_gate" value="1">'
         .$carried
-        .'<div class="g-recaptcha" data-sitekey="'.odr_gate_h($site_key).'"></div>'
-        .'<button type="submit">Continue</button>'
-        .'</form>',
-        '<script src="https://www.recaptcha.net/recaptcha/api.js" async defer></script>'
+        .'<div id="odr-gate-check"><div class="'.$check['class'].'" data-sitekey="'.odr_gate_h($check['site_key']).'"'
+            .' data-theme="light" data-callback="odrGateSolved" data-error-callback="odrGateError"'
+            .( $check['class'] === 'cf-turnstile' ? ' data-unsupported-callback="odrGateSwap"' : '' ).'></div></div>'
+        .'<button type="submit" id="odr-gate-go">Continue</button>'
+        .'</form>'
+        .( $other === null ? '' : '<p class="other" id="odr-gate-other" hidden><a href="#" id="odr-gate-swap">Having trouble? Use a different check</a></p>' ),
+        odr_gate_script($check, $other, $auto)
+            .'<script src="'.$check['script'].'" async defer onerror="odrGateSwap()"></script>'
     );
+}
+
+
+/**
+ * The page's script: sends the form once a check that needs no click has passed, and swaps in the
+ * other check when this one doesn't work.
+ *
+ * The check doesn't work when its script fails to load, or hasn't after 8 seconds (a blocked
+ * address often just hangs, as challenges.cloudflare.com can in mainland China), when the widget
+ * reports a problem trying again won't fix, or when it reports a second problem of any kind.  The
+ * visitor can also ask for the other one.  With no other check, the page says this one didn't load.
+ *
+ * Sending itself is remembered in sessionStorage, and not done again within two minutes in the same
+ * tab: being back here that soon means the pass didn't stick (cookies blocked, or the secrets don't
+ * match).  Then they press Continue, as they also do if sessionStorage itself is blocked.
+ */
+function odr_gate_script($check, $other, $auto)
+{
+    $flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
+    $settings = json_encode(array(
+        'auto' => $auto,
+        'loaded' => $check['global'],
+        'other' => ( $other === null ) ? null
+            : array('cls' => $other['class'], 'key' => $other['site_key'], 'src' => $other['script']),
+    ), $flags);
+
+    return '<script>(function(){var s='.$settings.',swapped=false,errors=0,key="odr-gate-sent",again=false;'
+        .'function el(id){return document.getElementById(id)}'
+        .'function ready(f){if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",f);else f()}'
+        .'if(s.auto){try{again=Date.now()-(Number(sessionStorage.getItem(key))||0)<120000}catch(e){again=true}'
+            .'if(again)s.auto=false}'
+        .'ready(function(){if(s.auto)el("odr-gate-go").hidden=true;if(again)el("odr-gate-cookies").hidden=false;'
+            .'if(s.other){el("odr-gate-other").hidden=false;'
+            .'el("odr-gate-swap").addEventListener("click",function(e){e.preventDefault();odrGateSwap()})}});'
+        .'window.odrGateSolved=function(){if(!s.auto||swapped)return;s.auto=false;'
+            .'try{sessionStorage.setItem(key,String(Date.now()))}catch(e){el("odr-gate-go").hidden=false;return}'
+            .'el("odr-gate-form").submit()};'
+        // 110*, 400*: the site key or hostname isn't accepted; 200500: the widget couldn't load
+        .'window.odrGateError=function(code){errors++;'
+            .'if(errors>1||/^(110|400|200500)/.test(String(code||"")))odrGateSwap()};'
+        .'window.odrGateSwap=function(){if(swapped)return;'
+            .'if(!s.other){ready(function(){el("odr-gate-stuck").hidden=false});return}'
+            .'swapped=true;ready(function(){'
+            .'var box=el("odr-gate-check"),w=document.createElement("div"),js=document.createElement("script");'
+            .'try{if(window.turnstile)window.turnstile.remove()}catch(e){}'
+            .'w.className=s.other.cls;w.setAttribute("data-sitekey",s.other.key);w.setAttribute("data-theme","light");'
+            .'box.textContent="";box.appendChild(w);'
+            .'js.src=s.other.src;js.async=true;document.head.appendChild(js);'
+            .'el("odr-gate-go").hidden=false;el("odr-gate-other").hidden=true})};'
+        .'setTimeout(function(){if(!window[s.loaded])odrGateSwap()},8000)'
+        .'})()</script>';
 }
 
 
@@ -362,6 +541,7 @@ function odr_gate_respond($status, $outcome, $brand, $body, $head = '')
        .'main{max-width:30rem;width:100%}.logo{display:block;max-width:100%;margin:0 0 1.5rem}'
        .'.site{font-size:1.5rem;font-weight:600;color:'.$brand['accent_color'].';margin:0 0 1.5rem}'
        .'h1{font-size:1.3rem;margin:0 0 .75rem}p{line-height:1.5;margin:0 0 1rem}.note{color:#b32d2e}.interrupted{font-weight:600}'
+       .'.other{font-size:.9rem;margin-top:1.25rem}.other a{color:'.$brand['accent_color'].'}'
        .'button{font:inherit;padding:.5rem 1.25rem;margin-top:1rem;cursor:pointer;border:0;border-radius:4px;'
        .'background:'.$brand['accent_color'].';color:#fff}'
        .'footer{margin-top:2rem;font-size:.9rem;opacity:.8}footer a{color:'.$brand['accent_color'].'}</style></head>'

@@ -29,3 +29,7 @@ message = "Automated traffic has been overwhelming this site, so visitors are as
 ; A line at the bottom of the page, plain text, with an optional link
 footer = ""
 footer_link = ""
+
+; This site's check, when it isn't the one in the shared gate.ini: "recaptcha" or "turnstile".
+; Empty uses gate.ini's.  Set it with: odr-gate provider turnstile --instance <this instance>
+provider = ""

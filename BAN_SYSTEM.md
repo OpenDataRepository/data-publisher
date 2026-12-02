@@ -2,7 +2,8 @@
 
 Protects the sites on an ODR server from automated traffic in two layers:
 
-- **The gate** (Apache). Every visitor must solve a reCAPTCHA before any page is served.
+- **The gate** (Apache). Every visitor must pass a check (Google reCAPTCHA or Cloudflare
+  Turnstile, whichever is switched on) before any page is served.
   Exceptions: API routes, approved search crawlers, logged-in users, and the server itself. One
   setup serves every site on the server, and each site shows its own branded gate page.
 - **Bans** (fail2ban and nftables). Clients that misbehave are dropped at the kernel firewall,
@@ -56,23 +57,41 @@ Protects the sites on an ODR server from automated traffic in two layers:
   ```apache
   Use OdrGate /home/rruff/data-publisher rruff
   ```
-- **Shared by every site:** the reCAPTCHA keys, the pass length and the secret, all in one
+- **Shared by every site:** which check is used and its keys, the pass length and the secret, all in one
   `gate.ini`; the free-pass and crawler lists; and the bans.
 - **Per site:** the gate page's look, in that instance's `app/config/gate_branding.ini`, and the
   rule set.
 
 **The gate page.** A visitor without a valid pass cookie is handed, by internal rewrite, to
 `challenge.php`, a small standalone PHP script that doesn't load WordPress or ODR. It shows the
-reCAPTCHA in the site's branding. When the visitor solves it:
+check in the site's branding. When the visitor passes it:
 
-1. The script asks Google to confirm the answer.
+1. The script asks Google or Cloudflare to confirm the answer.
 2. It sets the `odr_pass` cookie.
 3. It sends the visitor back to the page they asked for.
+
+**Which check.** There are two, and either can be switched on at any time:
+- **`recaptcha`**: Google reCAPTCHA v2. A box to tick, then sometimes picture puzzles.
+- **`turnstile`**: Cloudflare Turnstile. No puzzles: at most a box to tick, and usually nothing at
+  all. The page sends itself once the check passes. Sites don't have to be on Cloudflare.
+
+Switch with `odr-gate provider turnstile` or `odr-gate provider recaptcha`. It applies from the next
+page view, for every site, or for one with `--instance`. The pass cookie is the same whichever check
+was passed, so switching asks nobody again.
+
+**The fallback.** When the check in use doesn't work for a visitor, the page swaps in the other one:
+if its script can't be loaded (or hasn't after 8 seconds), if the widget reports an error that
+trying again won't fix, or a second error of any kind, if an answer isn't accepted, or if the visitor
+clicks "Having trouble? Use a different check". This is `fallback` in `gate.ini`: `recaptcha` by
+default, or `none`. Keep it on with Turnstile, because Cloudflare supports Turnstile in mainland
+China only for Enterprise customers. An answer to either check is accepted, so the gate is as strong
+as the weaker of the two.
 
 reCAPTCHA is loaded and checked through **`www.recaptcha.net`**, not `www.google.com`. It's the
 same service, at the address Google provides for places where google.com is blocked. From
 google.com, visitors in mainland China (where we have researchers) never see the box, and every
 press of Continue sends an empty answer. ODR's and WordPress's own search challenges use it too.
+(Those two are always reCAPTCHA; they're only seen on sites without this gate.)
 
 **Images aren't challenged.** A visitor without a pass who asks for an image gets a plain 404
 (`gate=image_404`, never counted). Browsers ask for some on their own: the site icon they remember
@@ -83,7 +102,7 @@ real visitors. A 404 gives nothing away.
 **A form the gate stops.** If a visitor's pass stops working between loading a form and
 submitting it (their address changed, e.g. iCloud Private Relay), the gate stops the POST. What
 the form contained (a password, say) is never kept, passed on, or written into the gate page. The
-gate page says the form wasn't sent. Once the visitor solves the reCAPTCHA, it sends them back to
+gate page says the form wasn't sent. Once the visitor passes the check, it sends them back to
 the page the form was on, taken from the browser's `Referer` header and only if that's on the same
 site, so they can send it again. Without a usable `Referer` they go to the url the form posted to,
 as for any other request. For ODR's login that's `/login_check`, which then redirects to the login
@@ -109,8 +128,8 @@ check: `odr_member` (`odr_shared_member` under a shared domain).
   from **any address**. It's still tied to the site (or shared domain) and the secret.
 - Logging in sets it. Any page a logged-in user loads renews it once less than half its life is
   left, so an active user is never asked. Logging out deletes it.
-- It lasts `member_pass_hours` (336 hours, two weeks, by default). If it lapses, the user solves the
-  reCAPTCHA once, and the next page they load renews it.
+- It lasts `member_pass_hours` (336 hours, two weeks, by default). If it lapses, the user passes the
+  check once, and the next page they load renews it.
 - The signing code is `docs/server/bot-bans/gate/member_pass.php`. WordPress loads it from the
   theme (`odr_gate_member.php`), ODR from `GateMemberPassSubscriber`. Both find it, and the
   settings, through what Apache passes to the request (`odr_gate_dir`, `odr_gate_config`), so a
@@ -154,7 +173,7 @@ isn't in the access logs. Bans are recorded in `/var/log/fail2ban.log`.
 | --- | --- |
 | This server or localhost (the static render daemon, WordPress cron and loopback) | Everything allowed. No rule applies. |
 | A visitor who solved this site's reCAPTCHA recently, from the same address | Allowed. Junk urls still get a 404, and banned bots a 410. |
-| A logged-in WordPress or ODR user | Allowed, from any address, by the member pass. The first visit before logging in still gets the reCAPTCHA. |
+| A logged-in WordPress or ODR user | Allowed, from any address, by the member pass. The first visit before logging in still gets the check. |
 | Approved crawler (Google, Bing, DuckDuckGo, and the Site24x7 monitor) | Allowed, with no reCAPTCHA. Junk urls get the 404 / 410, logged `approved_404` / `approved_410`, and are **never banned** for it. |
 | API route (`/api/v1/…`, `/odr_rruff/api/v4/…`) | Allowed. Queries need an API token anyway. |
 | Anyone else | The site's gate page (403), for every url, until they solve it. |
@@ -168,17 +187,19 @@ solves two reCAPTCHAs.
 | --- | --- | --- |
 | `odr-410` | any 410: banned bots by user agent, the `Bustamite?sample_child_id=` flood | immediately, 48 hours |
 | `odr-minimal404` | 10 × `gate=minimal_404` within 24 hours | 48 hours |
-| `odr-challenge` | 40 × `gate=challenge`, `challenge-failed`, `challenge-empty` or `challenge-form` within 24 hours: forty requests without solving the reCAPTCHA | 48 hours |
+| `odr-challenge` | 40 × `gate=challenge`, `challenge-failed`, `challenge-empty` or `challenge-form` within 24 hours: forty requests without passing the check | 48 hours |
 | `odr-bots` | on a banned bot's published address list (Amazonbot) | 3 days, re-applied every 6 hours |
 
 - Bans cover ports 80 and 443 only, so a mistaken ban can't lock anyone out of ssh.
 - Addresses in fail2ban's `odr_ignoreip` (the server, the office) are never banned.
-- `approved_404`, `approved_410`, `challenge-google-unreachable`, `gate-logo`, `image_404` and ordinary 404s
+- `approved_404`, `approved_410`, `challenge-unreachable`, `gate-logo`, `image_404` and ordinary 404s
   (a missing image on a real page) are never counted.
 
 ## Log values
 
-Each line of `odr-ban-monitor.log` ends in `gate=<value> site=<site>`. The monitor log holds the
+Each line of `odr-ban-monitor.log` ends in `gate=<value> site=<site> check=<check>`. `check` is the
+check the visitor was shown, or the one they answered (`recaptcha`, `turnstile`, or `-` when it doesn't
+apply). With Turnstile on, `solved … check=recaptcha` is someone who needed the fallback. The monitor log holds the
 values marked **●**; the others are only sent as the `X-ODR-Gate` response header, so a site can
 add them to its own log with `%{X-ODR-Gate}o` if wanted.
 
@@ -191,11 +212,11 @@ add them to its own log with `%{X-ODR-Gate}o` if wanted.
 | `passed_shared` | the same, with a shared-domain pass (`*.odr.io`) |
 | `member` / `member_shared` | a logged-in user's member pass (site / shared domain): allowed |
 | `challenge` ● | shown the gate page (403). **Counted by fail2ban** (40 in 24 h bans). |
-| `challenge-failed` ● | answered the reCAPTCHA wrongly; shown it again. **Counted** with `challenge`. |
+| `challenge-failed` ● | their answer wasn't accepted; shown it again. **Counted** with `challenge`. |
 | `challenge-empty` ● | pressed Continue with no answer: didn't tick the box, or the box never loaded. **Counted** with `challenge`. |
 | `challenge-form` ● | one of the site's own forms (a login, say), stopped by the gate; shown the gate page. **Counted** with `challenge`. |
 | `solved` ● | solved it: pass cookie set, sent back to their page (303) |
-| `challenge-google-unreachable` ● | Google couldn't be asked, so the challenge was shown again. Not counted. |
+| `challenge-unreachable` ● | Google or Cloudflare couldn't be asked, or didn't accept our secret key, so the challenge was shown again. Apache's error log says which (`odr-gate:`). Not counted. |
 | `gate-logo` ● | the gate page's logo: a browser drew the page. Not counted. |
 | `image_404` ● | an image asked for without a pass: a plain 404 instead of the challenge. Not counted. |
 | `gate-misconfigured` ● | the gate couldn't read its settings (503). See Troubleshooting. |
@@ -214,13 +235,14 @@ described in the theme's `odr_search_gate.php`.
 
 Everything is done by one tool, **`odr-gate`**, in the ODR repository at
 `./docs/server/bot-bans/bin/odr-gate`. Run it **as root**, from the ODR checkout the other
-instances are linked to. It has three commands:
+instances are linked to. Its commands:
 
 | Command | What it does |
 | --- | --- |
 | `odr-gate verify` | Checks every part of the setup and lists what's wrong, with the fix for each. **Changes nothing.** Run it any time. |
 | `odr-gate install` | Sets up, or repairs, everything server-wide. Safe to re-run. |
 | `odr-gate add-site …` | Turns the gate on for one site. |
+| `odr-gate provider …` | Shows or switches the check visitors get: reCAPTCHA or Turnstile. |
 | `odr-gate refresh-logos` | Downloads each site's `logo_url` for its gate page. Also runs daily from cron. |
 
 `install` and `add-site` back up every file they change to `/var/backups/odr-gate/<date-time>/`.
@@ -238,6 +260,8 @@ instances are linked to. It has three commands:
   - **the cookie secret** that signs visitors' passes. To keep everyone signed in, use the current
     one: `grep ODR_GATE_SECRET /etc/apache2/odr-gate-local.conf`. For a new server, or to sign
     everyone out, make one with `openssl rand -hex 32`.
+- **To use Turnstile, a widget's site key and secret key.** `install` doesn't ask for these;
+  `odr-gate provider turnstile` does. See [Switching the check](#switching-the-check).
 
 ### 1. Install
 
@@ -264,7 +288,8 @@ To run it without questions, pass the answers instead:
 2. installs and enables `odr-gate.conf` and the RRUFF rule set;
 3. writes `/etc/apache2/odr-gate-local.conf` (secret, free pass), converting the old format if
    it finds it;
-4. writes the shared `app/config/gate.ini` (keys, secret, pass length);
+4. writes the shared `app/config/gate.ini` (keys, secret, pass length), keeping this server's other
+   settings in it, such as the check in use;
 5. downloads the crawler and banned-bot lists, and installs the two root scripts;
 6. installs fail2ban if needed, writes its filters and jails, and restarts it;
 7. loads the lists into Apache and fail2ban;
@@ -309,6 +334,7 @@ immediately:
 | `accent_color`, `background_color`, `text_color` | `#rgb` or `#rrggbb` |
 | `message` | the text under "Confirm you are human" |
 | `footer`, `footer_link` | a line at the bottom, optionally a link |
+| `provider` | this site's check, if it isn't the one every other site uses (set it with `odr-gate provider … --instance …`) |
 
 ### 4. Verify
 
@@ -328,7 +354,7 @@ Pull the new code and run `odr-gate install` again, then `odr-gate verify`. That
 installer converts anything from an earlier version it recognises: the single-site settings
 file, old filters and jails, crontab entries, and old `Include` lines (via `add-site`). Have the
 reCAPTCHA keys ready; it asks for them. When the pass format changes, as it did for the multi-site gate, everyone
-solves the reCAPTCHA once more.
+passes the check once more.
 
 ---
 
@@ -352,12 +378,44 @@ solves the reCAPTCHA once more.
 run `apachectl configtest && systemctl reload apache2`. That site goes back to how it was before
 the gate. Its rule set (the RRUFF 404 and 410 rules) goes too.
 
+### Switching the check
+
+**Before the first switch to Turnstile**, make a widget in the Cloudflare dashboard (Turnstile → Add
+widget):
+- mode **Managed**;
+- hostnames: each site's domain, e.g. `odr.io` and `rruff.net`. A domain covers its subdomains. The
+  free plan allows 10.
+
+Then, as root:
+
+```bash
+./docs/server/bot-bans/bin/odr-gate provider                  # which check each site uses now
+./docs/server/bot-bans/bin/odr-gate provider turnstile --instance /home/odr/data-publisher   # one instance's sites, to try it
+./docs/server/bot-bans/bin/odr-gate provider turnstile        # every site
+./docs/server/bot-bans/bin/odr-gate provider recaptcha        # and back
+```
+
+- The first switch asks for the widget's two keys, checks the secret one with Cloudflare, and saves
+  them in `gate.ini`.
+- Nothing is reloaded, and nobody who has already passed is asked again.
+- `--instance` covers every site that uses that ODR instance. `provider default --instance …` undoes it.
+- Afterwards, open a site in a private window. Only that shows whether the site key works and the
+  hostname is on the widget.
+
+**Comparing the two**, from the monitor log:
+
+```bash
+grep -oE 'gate=(challenge[a-z-]*|solved) site=[^ ]+ check=[a-z]+' /var/log/apache2/odr-ban-monitor.log | sort | uniq -c | sort -rn
+```
+
 ## Changing the rules
 
 | Change | Where | Then |
 | --- | --- | --- |
 | A site's gate page | `app/config/gate_branding.ini` in its instance | immediately |
-| How long a solved reCAPTCHA lasts | `pass_hours` in the main instance's `app/config/gate.ini` (default 96, minimum 1) | passes solved from then on |
+| Which check visitors get | `odr-gate provider` (see [Switching the check](#switching-the-check)) | immediately |
+| The fallback check | `fallback` in the main instance's `app/config/gate.ini`: `recaptcha`, `turnstile` or `"none"` | immediately |
+| How long a pass lasts | `pass_hours` in the main instance's `app/config/gate.ini` (default 96, minimum 1) | passes solved from then on |
 | How long a logged-in user's member pass lasts | `member_pass_hours` in the same `gate.ini` (default 336, minimum 1) | member passes set or renewed from then on |
 | Free-pass addresses | `/etc/apache2/odr-gate-local.conf` | `systemctl reload apache2` |
 | Shared domains (one pass for every site under it) | the `odr_pass_scope` lines in `/etc/apache2/conf-available/odr-gate.conf` | `systemctl reload apache2` |
@@ -398,7 +456,7 @@ Check:
 - Is the web server allowed to read `gate.ini`? WordPress and ODR need the secret from it to sign
   the cookie.
 - Was it set before the last secret change? It's replaced on the next page they load after
-  solving the reCAPTCHA once.
+  passing the check once.
 
 **"Temporarily unavailable" (503, `gate=gate-misconfigured`).** The gate can't read the shared
 `gate.ini`, or a value is missing. Check `ODR_GATE_CONFIG` in `/etc/apache2/odr-gate-local.conf`
@@ -412,6 +470,15 @@ points at it, that it's group `www-data` and mode 640, and look in Apache's erro
 
 **The reCAPTCHA box says "Invalid domain for site key".** Register the hostname on the key in the
 reCAPTCHA admin console.
+
+**Turnstile is on, but visitors get reCAPTCHA.** The fallback is being used. Check:
+- Does the gate page switch to reCAPTCHA as soon as it loads? Look in the browser's console. Error
+  `110200` means the hostname isn't on the widget in the Cloudflare dashboard; `110100` or `110110`,
+  that the site key is wrong.
+- Is it after an answer? Look for `challenge-unreachable` in the monitor log and `odr-gate:` in
+  Apache's error log. `invalid-input-secret` means the secret key is wrong.
+- Are there keys at all? `odr-gate verify` says if not.
+- Only some visitors? Their network or an ad blocker may be blocking `challenges.cloudflare.com`.
 
 **Nobody is ever banned.** Start with `odr-gate verify`, which checks all of this. By hand:
 1. Is the gate writing the monitor log? `tail /var/log/apache2/odr-ban-monitor.log` should show
@@ -464,7 +531,7 @@ The `gate.ini` and `gate_branding.ini` files in the instances can stay or go.
 
 | In the repo | Installed to | Purpose |
 | --- | --- | --- |
-| `docs/server/bot-bans/bin/odr-gate` | (run from the repo, as root) | `verify`, `install`, `add-site`: everything below is put in place by it |
+| `docs/server/bot-bans/bin/odr-gate` | (run from the repo, as root) | `verify`, `install`, `add-site`, `provider`: everything below is put in place by it |
 | `docs/server/bot-bans/apache/odr-gate.conf` | `/etc/apache2/conf-available/`, `a2enconf` | the gate, as the `OdrGate` macro, plus the server-wide lists |
 | `docs/server/bot-bans/apache/odr-gate-rules-rruff.conf` | `/etc/apache2/conf-available/` (not enabled) | the RRUFF site's extra rules: the Bustamite flood, junk-url 404s |
 | `docs/server/bot-bans/apache/odr-gate-local.conf.example` | `/etc/apache2/odr-gate-local.conf` (root, 600) | the secret, the main instance, the free-pass addresses |
@@ -472,7 +539,7 @@ The `gate.ini` and `gate_branding.ini` files in the instances can stay or go.
 | `docs/server/bot-bans/gate/member_pass.php` | (loaded from the shared code, never served) | signs the member pass for WordPress and ODR |
 | `src/ODR/AdminBundle/Component/Event/GateMemberPassSubscriber.php` | (ODR code) | sets, renews and clears the member pass for logged-in ODR users |
 | theme `odr-astra-child-theme/odr_gate_member.php` | (WordPress theme) | the same, for logged-in WordPress users |
-| `app/config/gate.ini.dist` | the main instance's `app/config/gate.ini` (640, group www-data) | reCAPTCHA keys, secret, pass lengths, for every site |
+| `app/config/gate.ini.dist` | the main instance's `app/config/gate.ini` (640, group www-data) | which check, its keys, secret, pass lengths, for every site |
 | `app/config/gate_branding.ini.dist` | each site's instance `app/config/gate_branding.ini` | that site's gate page |
 | `docs/server/bot-bans/bin/odr-gate-update-crawlers` | `/usr/local/sbin/` | crawler list → `/etc/apache2/odr-gate-crawlers.conf` |
 | `docs/server/bot-bans/bin/odr-ban-bot-ips` | `/usr/local/sbin/` | banned-bot list → fail2ban `odr-bots` |

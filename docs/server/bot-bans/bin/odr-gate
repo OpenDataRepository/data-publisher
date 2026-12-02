@@ -8,6 +8,10 @@ Run as root, from the ODR checkout the other instances are linked to:
     odr-gate install                     set up / repair the server-wide parts (safe to re-run)
     odr-gate add-site <hostname> --instance <ODR instance dir> --rules <rruff|none>
                                          turn the gate on for one site's vhost(s)
+    odr-gate provider                    show which check each site's visitors get
+    odr-gate provider turnstile          switch every site to it (or recaptcha); immediate
+    odr-gate provider turnstile --instance <ODR instance dir>
+                                         only that instance's site(s); "default" undoes it
     odr-gate refresh-logos               download each site's logo_url for its gate page
                                          (install, add-site and a daily cron job run this)
 
@@ -20,6 +24,9 @@ Options:
     --recaptcha-site-key KEY / --recaptcha-secret KEY / --pass-secret SECRET
                       the shared reCAPTCHA pair and the cookie secret.  install shows the ones this
                       server's install already has and asks to keep them; otherwise it asks for them
+    --turnstile-site-key KEY / --turnstile-secret KEY
+                      the shared Cloudflare Turnstile pair (install, provider).  "provider turnstile"
+                      asks for them if this server has none
     --pass-hours N    how long a solved reCAPTCHA lasts (default: the current setting, else 96)
     --reset-limits    install: use the repository's ban limits (maxretry, findtime, bantime).
                       Without it, a server's own limits in its jail file are kept.
@@ -210,8 +217,12 @@ class Changes:
 # ------------------------------------------------------------------------- reading the setup
 
 def parse_ini(path):
+    return parse_ini_text(read(path) or '')
+
+
+def parse_ini_text(text):
     values = {}
-    for line in (read(path) or '').splitlines():
+    for line in text.splitlines():
         match = re.match(r'^\s*([A-Za-z_]+)\s*=\s*"?(.*?)"?\s*$', line)
         if match and not line.lstrip().startswith(';'):
             values[match.group(1)] = match.group(2)
@@ -493,14 +504,31 @@ def verify(args):
     if not ini:
         report.bad('%s missing' % ini_path, 'odr-gate install')
     else:
-        for key in ('recaptcha_site_key', 'recaptcha_secret'):
-            (report.ok if real_value(ini.get(key)) else report.bad)('%s %s' % (key, 'set' if real_value(ini.get(key)) else 'missing'),
-                                                                     None if real_value(ini.get(key)) else 'odr-gate install (asks for the keys)')
+        provider, fallback = gate_checks(ini)
+        report.info('visitors get %s%s' % (provider, ', with %s if that doesn\'t work' % fallback if fallback else ', with no fallback'))
+        if ini.get('provider') and ini['provider'].strip().lower() not in CHECKS:
+            report.bad('provider "%s" isn\'t one of %s' % (ini['provider'], ', '.join(CHECKS)), 'odr-gate provider recaptcha')
+        used = {provider}
+        for instance in gated_instances():
+            used.add(gate_checks(ini, parse_ini(os.path.join(instance, 'app/config/gate_branding.ini')))[0])
+        for check in CHECKS:
+            if has_keys(ini, check):
+                report.ok('%s keys set' % check)
+            elif check in used:
+                report.bad('%s is in use but has no keys' % check,
+                           'odr-gate install (asks for the keys)' if check == 'recaptcha' else 'odr-gate provider turnstile (asks for the keys)')
+            elif check == fallback:
+                report.warn('%s is the fallback but has no keys, so there is no fallback' % check, 'odr-gate install')
+        if has_keys(ini, 'turnstile') and (TEST_KEY.match(ini['turnstile_secret']) or TEST_KEY.match(ini['turnstile_site_key'])):
+            report.bad('the turnstile keys are Cloudflare\'s public test keys: the gate lets everyone in, or nobody',
+                       'put the widget\'s own keys in %s' % ini_path)
+        elif has_keys(ini, 'turnstile') and 'turnstile' in used | {fallback} and turnstile_secret_ok(ini['turnstile_secret']) is False:
+            report.bad('Cloudflare doesn\'t accept the turnstile secret', 'odr-gate provider turnstile --turnstile-site-key KEY --turnstile-secret KEY')
         if local['secret'] and ini.get('pass_secret') == local['secret']:
             report.ok('gate.ini secret matches Apache\'s')
         else:
             report.bad('gate.ini pass_secret doesn\'t match ODR_GATE_SECRET -- nobody\'s pass will be accepted', 'odr-gate install')
-        report.info('a solved reCAPTCHA lasts %s hours (pass_hours)' % ini.get('pass_hours', '96'))
+        report.info('a pass lasts %s hours (pass_hours)' % ini.get('pass_hours', '96'))
         report.info('a logged-in user\'s member pass lasts %s hours (member_pass_hours)' % ini.get('member_pass_hours', '336'))
         try:
             group = grp.getgrgid(os.stat(ini_path).st_gid).gr_name
@@ -589,7 +617,8 @@ def verify(args):
             words = host.uses[0][1]
             instance = words[0] if words else '?'
             rules = words[1] if len(words) > 1 else '?'
-            report.ok('%s: gate on (instance %s, rules %s)' % (host.label, instance, rules))
+            own = parse_ini(os.path.join(instance, 'app/config/gate_branding.ini')).get('provider')
+            report.ok('%s: gate on (instance %s, rules %s%s)' % (host.label, instance, rules, ', its own check: ' + own if own else ''))
             if not os.path.isdir(instance):
                 report.bad('  instance %s doesn\'t exist' % instance)
             elif not os.path.isfile(os.path.join(instance, 'app/config/gate_branding.ini')):
@@ -639,11 +668,64 @@ def render_local_conf(main, secret, server_ips):
     return text
 
 
-def render_gate_ini(values):
+# Cloudflare's published test keys: these secrets accept (1x), or refuse (2x, 3x), every answer
+TEST_KEY = re.compile(r'^[123]x0{16,}')
+CHECKS = ('recaptcha', 'turnstile')
+
+
+def gate_ini_path(main, local):
+    return local['gate_config'] if local['gate_config'] and not local['old_format'] \
+        else os.path.join(main, 'app/config/gate.ini')
+
+
+def set_ini(text, key, value):
+    """The ini text with one setting changed, or added at the end."""
+    line = '%s = %s' % (key, value if re.match(r'^\d+$', str(value)) else '"%s"' % value)
+    text, count = re.subn(r'^[ \t]*%s[ \t]*=.*$' % re.escape(key), lambda m: line, text, flags=re.M)
+    return text if count else text.rstrip('\n') + '\n' + line + '\n'
+
+
+def render_gate_ini(current, values):
+    """The repository's gate.ini.dist, with this server's current settings kept, then the given ones."""
     text = read(os.path.join(REPO, 'app/config/gate.ini.dist'))
-    for key, value in values.items():
-        text = re.sub(r'^%s\s*=.*$' % key, lambda m: '%s = "%s"' % (key, value) if key not in ('pass_hours', 'member_pass_hours') else '%s = %s' % (key, value), text, flags=re.M)
+    known = parse_ini_text(text)
+    kept = {key: value for key, value in current.items() if key in known and not value.startswith('REPLACE')}
+    for key, value in {**kept, **values}.items():
+        text = set_ini(text, key, value)
     return text
+
+
+def gate_checks(ini, brand=None):
+    """(provider, fallback or None) for a site, worked out as the gate page does (challenge.php,
+    odr_gate_checks()).  Doesn't say whether their keys are set: see has_keys()."""
+    provider = ((brand or {}).get('provider') or ini.get('provider') or 'recaptcha').strip().lower()
+    if provider not in CHECKS:
+        provider = 'recaptcha'
+    fallback = ini.get('fallback', 'recaptcha').strip().lower()
+    return provider, (fallback if fallback in CHECKS and fallback != provider else None)
+
+
+def has_keys(ini, check):
+    return bool(real_value(ini.get(check + '_site_key')) and real_value(ini.get(check + '_secret')))
+
+
+def turnstile_secret_ok(secret):
+    """Whether Cloudflare knows this Turnstile secret: True, False, or None if it couldn't be asked.
+    A made-up answer is refused either way, but for a different reason.  (Google doesn't tell the
+    two apart, so there's no such check for reCAPTCHA.)  The secret goes in on stdin, not on the
+    command line, where ps would show it."""
+    try:
+        result = subprocess.run(['curl', '-s', '--max-time', '10', '--data', '@-',
+                                 'https://challenges.cloudflare.com/turnstile/v0/siteverify'],
+                                input='response=odr-gate-test&secret=' + secret, capture_output=True, text=True)
+    except OSError:
+        return None
+    import json
+    try:
+        codes = json.loads(result.stdout).get('error-codes', [])
+    except (ValueError, AttributeError):
+        return None
+    return 'invalid-input-secret' not in codes and 'missing-input-secret' not in codes
 
 
 def render_jail(ignoreip, log_dir, limits=None):
@@ -714,8 +796,7 @@ def install(args):
     #  isn't a choice anyone made.
     # The current install's own secrets, if this server already has them: shown, and kept only
     #  if confirmed.  Nothing is taken from other instances or older locations.
-    current_ini_path = local['gate_config'] if local['gate_config'] and not local['old_format'] \
-        else os.path.join(main, 'app/config/gate.ini')
+    current_ini_path = gate_ini_path(main, local)
     current_values = parse_ini(current_ini_path)
     found = {
         'site_key': real_value(current_values.get('recaptcha_site_key')),
@@ -772,6 +853,10 @@ def install(args):
     say('\nAbout to set up the gate with:')
     say('  main ODR instance   %s (user %s)' % (main, user))
     say('  reCAPTCHA keys      site %s, secret %s' % (mask(site_key), mask(secret_key)))
+    turnstile = {key: value for key, value in (('turnstile_site_key', args.turnstile_site_key), ('turnstile_secret', args.turnstile_secret)) if value}
+    provider, fallback = gate_checks(current_values)
+    say('  check               %s%s%s' % (provider, ', fallback %s' % fallback if fallback else '',
+                                          '' if has_keys({**current_values, **turnstile}, 'turnstile') else '   (no Turnstile keys; "odr-gate provider turnstile" asks for them)'))
     say('  cookie secret       %s%s' % (mask(cookie_secret), '' if not local['secret'] or cookie_secret == local['secret'] else '  (changed: everyone signs in again)'))
     say('  free pass           localhost (127.0.0.0/8, ::1), ' + (', '.join(server_ips) or '(none!)'))
     say('  never banned        localhost (127.0.0.0/8, ::1), ' + ', '.join(server_ips + office))
@@ -802,9 +887,9 @@ def install(args):
     # ---- shared gate settings
     say('\nGate settings')
     ini_path = os.path.join(main, 'app/config/gate.ini')
-    changes.write(ini_path, render_gate_ini({'recaptcha_site_key': site_key, 'recaptcha_secret': secret_key,
-                                             'pass_secret': cookie_secret, 'pass_hours': pass_hours,
-                                             'member_pass_hours': member_pass_hours}),
+    changes.write(ini_path, render_gate_ini(current_values, {
+                      'recaptcha_site_key': site_key, 'recaptcha_secret': secret_key, 'pass_secret': cookie_secret,
+                      'pass_hours': pass_hours, 'member_pass_hours': member_pass_hours, **turnstile}),
                   mode=0o640, user=user, group='www-data')
 
     # ---- lists and their root scripts
@@ -958,6 +1043,83 @@ def add_site(args):
     say('')
     refresh_logos(args)
     say('\nDone.  Check it with: odr-gate verify')
+    return 0
+
+
+# ------------------------------------------------------------------------------------ provider
+
+def show_provider(ini, ini_path):
+    provider, fallback = gate_checks(ini)
+    say('Every site: %s%s   (%s)' % (provider, ', with %s if that doesn\'t work' % fallback if fallback and has_keys(ini, fallback) else ', no fallback', ini_path))
+    for instance, names in gated_instances().items():
+        own = parse_ini(os.path.join(instance, 'app/config/gate_branding.ini')).get('provider')
+        if own:
+            say('  except %s: %s   (%s)' % (names[0] if names else '?', gate_checks(ini, {'provider': own})[0], instance))
+
+
+def provider(args):
+    """Switches the check, for every site or one instance.  The gate page reads both files on every
+    request, so nothing needs reloading."""
+    if os.geteuid() != 0 and not ROOT:
+        die('run as root')
+    ini_path = gate_ini_path(args.main, parse_local_conf())
+    ini = parse_ini(ini_path)
+    if not ini:
+        die('%s missing; run odr-gate install first' % ini_path)
+    wanted = (args.hostname or '').lower()
+    if not wanted:
+        show_provider(ini, ini_path)
+        return 0
+    if wanted not in CHECKS + (('default',) if args.instance else ()):
+        die('the check must be one of: %s%s' % (', '.join(CHECKS), ', default' if args.instance else ''))
+
+    changes = Changes(args.dry_run)
+    updates = {}
+    if wanted == 'turnstile':
+        given = {'turnstile_site_key': args.turnstile_site_key, 'turnstile_secret': args.turnstile_secret}
+        if not has_keys(ini, 'turnstile') or any(given.values()):
+            say('Cloudflare Turnstile keys: dash.cloudflare.com, Turnstile, a widget in "Managed" mode with every site\'s domain')
+            updates['turnstile_site_key'] = given['turnstile_site_key'] or ask_secret('  Site key', '--turnstile-site-key', args, False, 20, 'a Turnstile site key')
+            updates['turnstile_secret'] = given['turnstile_secret'] or ask_secret('  Secret key (not shown)', '--turnstile-secret', args, True, 20, 'a Turnstile secret key')
+        keys = {**ini, **updates}
+        if TEST_KEY.match(keys['turnstile_secret']) or TEST_KEY.match(keys['turnstile_site_key']):
+            say('  WARNING: these are Cloudflare\'s public test keys.  The gate will let everyone in, or nobody.')
+            if not ROOT and not args.yes and not confirm('  Use them anyway?', args):
+                die('stopped; nothing was changed')
+        else:
+            accepted = turnstile_secret_ok(keys['turnstile_secret'])
+            if accepted is False:
+                die('Cloudflare doesn\'t accept that secret key; nothing was changed')
+            say('  ' + ('Cloudflare accepts the secret key' if accepted else 'couldn\'t ask Cloudflare to check the secret key; going ahead'))
+    elif wanted in CHECKS and not has_keys(ini, wanted):
+        die('%s has no %s keys; run odr-gate install, which asks for them' % (ini_path, wanted))
+
+    if args.instance:
+        instance = os.path.realpath(args.instance)
+        branding = os.path.join(instance, 'app/config/gate_branding.ini')
+        if not os.path.isfile(branding):
+            die('%s doesn\'t exist; odr-gate add-site creates it' % branding)
+    else:
+        updates['provider'] = wanted
+
+    if updates:
+        text = read(ini_path)
+        for key, value in updates.items():
+            text = set_ini(text, key, value)
+        changes.write(ini_path, text, mode=0o640, user=owner(ini_path), group='www-data')
+    if args.instance:
+        status = os.stat(branding)
+        changes.write(branding, set_ini(read(branding), 'provider', '' if wanted == 'default' else wanted),
+                      mode=status.st_mode & 0o777, user=owner(branding), group=grp.getgrgid(status.st_gid).gr_name)
+
+    say('')
+    if args.dry_run:
+        say('(dry run: nothing was changed)')
+        return 0
+    show_provider(parse_ini(ini_path), ini_path)
+    if wanted == 'turnstile':
+        say('\nNow open a site\'s gate page in a private window.  Only that shows whether the site key works and the\n'
+            'hostname is on the widget.  To go back: odr-gate provider recaptcha%s' % (' --instance ' + args.instance if args.instance else ''))
     return 0
 
 
@@ -1178,8 +1340,8 @@ def json_quote(text):
 def main():
     parser = argparse.ArgumentParser(prog='odr-gate', description=__doc__.split('\n\n')[0].strip(),
                                      formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split('\n\n', 1)[1])
-    parser.add_argument('command', choices=['verify', 'install', 'add-site', 'refresh-logos'])
-    parser.add_argument('hostname', nargs='?')
+    parser.add_argument('command', choices=['verify', 'install', 'add-site', 'provider', 'refresh-logos'])
+    parser.add_argument('hostname', nargs='?', help='add-site: the site; provider: recaptcha or turnstile')
     parser.add_argument('--main', default=REPO)
     parser.add_argument('--instance')
     parser.add_argument('--rules', default='none')
@@ -1188,8 +1350,10 @@ def main():
     parser.add_argument('--office-ips')
     parser.add_argument('--recaptcha-site-key')
     parser.add_argument('--recaptcha-secret')
+    parser.add_argument('--turnstile-site-key')
+    parser.add_argument('--turnstile-secret')
     parser.add_argument('--pass-secret', help='the secret that signs the pass cookie (keep it the same to keep everyone signed in)')
-    parser.add_argument('--pass-hours', help='how long a solved reCAPTCHA lasts (default: keep the current setting, else 96)')
+    parser.add_argument('--pass-hours', help='how long a pass lasts (default: keep the current setting, else 96)')
     parser.add_argument('--refresh', action='store_true', help='re-download the crawler and banned-bot lists')
     parser.add_argument('--reset-limits', action='store_true', help='install: use the repository\'s ban limits instead of keeping this server\'s')
     parser.add_argument('--yes', action='store_true')
@@ -1201,6 +1365,8 @@ def main():
         return verify(args)
     if args.command == 'install':
         return install(args)
+    if args.command == 'provider':
+        return provider(args)
     if args.command == 'refresh-logos':
         return refresh_logos(args, force=args.refresh)
     if not args.hostname:

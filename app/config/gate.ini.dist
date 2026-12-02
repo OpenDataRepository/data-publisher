@@ -5,10 +5,27 @@
 ; gate.ini is never committed, like parameters.yml.  The web server has to be able to read it;
 ; nobody else needs to.
 
+; Which check visitors get: "recaptcha" (Google) or "turnstile" (Cloudflare).  Change it with
+;   odr-gate provider turnstile
+; which checks the keys first, or here; either way it applies from the next page view.  Nobody who
+; has already passed is asked again.  A site can have its own, in its gate_branding.ini.
+provider = "recaptcha"
+
+; The second check, offered when the first one doesn't load or doesn't work, or "none".  Needs its
+; keys set below.  With turnstile, leave this at recaptcha: Cloudflare only supports Turnstile in
+; mainland China for Enterprise customers.
+fallback = "recaptcha"
+
 ; reCAPTCHA v2 "I'm not a robot" keys, from https://www.google.com/recaptcha/admin.  One pair for
 ; every site: every hostname the sites answer on must be registered on it.
 recaptcha_site_key = "REPLACE"
 recaptcha_secret   = "REPLACE"
+
+; Cloudflare Turnstile keys, from https://dash.cloudflare.com/?to=/:account/turnstile: one widget, in
+; "Managed" mode, for every site.  Its hostnames: each site's domain (odr.io covers every *.odr.io).
+; Only needed when turnstile is the provider or the fallback.
+turnstile_site_key = "REPLACE"
+turnstile_secret   = "REPLACE"
 
 ; The secret that signs the pass cookie.  Must be the same as ODR_GATE_SECRET in
 ; /etc/apache2/odr-gate-local.conf, which Apache uses to check it.  Generate with:
