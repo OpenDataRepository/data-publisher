@@ -72,7 +72,6 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Yaml\Yaml;
 use Symfony\Component\Yaml\Exception\ParseException;
 
-
 class PluginsController extends ODRCustomController
 {
 
@@ -712,8 +711,7 @@ class PluginsController extends ODRCustomController
             'DatafieldDeletedEvent' => 0,
 
             // Render Plugins need these remaining events
-//            'FilePreEncryptEvent' => 0,
-//            'FilePostEncryptEvent' => 0,
+//            'FilePostUploadEvent' => 0,
 //            'FilePublicStatusChangedEvent' => 0,
 //            'FileDeletedEvent' => 0,
 

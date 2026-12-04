@@ -31,11 +31,13 @@ use ODR\AdminBundle\Component\Event\DatafieldModifiedEvent;
 use ODR\AdminBundle\Component\Event\DatarecordModifiedEvent;
 use ODR\AdminBundle\Component\Event\FilePostUploadEvent;
 // Exceptions
+use ODR\AdminBundle\Exception\ODRException;
 use ODR\AdminBundle\Exception\ODRNotFoundException;
 // Other
 use Doctrine\ORM\EntityManager;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ODRFileService
 {
@@ -70,12 +72,16 @@ class ODRFileService
      * Ensures the given segregation directories exist.
      *
      * @param string $basepath
-     * @param string $dir_1
-     * @param string $dir_2
-     * @param string $dir_3
+     * @param File|Image $file
      */
-    private function ensureDirectoriesExist($basepath, $dir_1, $dir_2, $dir_3)
+    private function ensureDirectoriesExist($basepath, $file)
     {
+        $filepath = $file->getLocalFileName();
+        $pieces = explode('/', $filepath);
+        $dir_1 = $pieces[0];
+        $dir_2 = $pieces[1];
+        $dir_3 = $pieces[2];
+
         $basedir = $basepath.'/'.$dir_1;
         if ( !file_exists($basedir) )
             mkdir($basedir);
@@ -119,16 +125,11 @@ class ODRFileService
         // Originally, ODR used the CryptoService to encrypt the uploaded files into %odr_tmp_directory%/crypto_dir/*
         // Nowadays, it just directly moves the uploaded file into there
         $filepath = $file->getLocalFileName();
-        $pieces = explode('/', $filepath);
-        $dir_1 = $pieces[0];
-        $dir_2 = $pieces[1];
-        $dir_3 = $pieces[2];
-
-        $new_filename = $pieces[3];
+        $new_filename = pathinfo($filepath, PATHINFO_BASENAME);
         $protected_filepath = $this->odr_crypto_dir.'/'.$filepath;
 
         // Need to ensure the segregation directories exist first...
-        self::ensureDirectoriesExist($this->odr_crypto_dir, $dir_1, $dir_2, $dir_3);
+        self::ensureDirectoriesExist($this->odr_crypto_dir, $file);
 
         // ...after which the uploaded file can get moved into its new home
         $dirname = pathinfo($protected_filepath, PATHINFO_DIRNAME);
@@ -145,7 +146,7 @@ class ODRFileService
         // If the file is supposed to be public, then might as well create the symlink immediately
         if ( $file->isPublic() ) {
             // Need to check whether the segregation directories for the file exist...
-            self::ensureDirectoriesExist($this->odr_web_dir.$this->odr_files_directory, $dir_1, $dir_2, $dir_3);
+            self::ensureDirectoriesExist($this->odr_web_dir.$this->odr_files_directory, $file);
 
             // ...now that they're guaranteed to exist, create the symlink
             $accessible_filepath = $this->odr_web_dir.$this->odr_files_directory.'/'.$filepath;
@@ -209,16 +210,11 @@ class ODRFileService
             // Originally, ODR used the CryptoService to encrypt the uploaded files into %odr_tmp_directory%/crypto_dir/*
             // Nowadays, it just directly moves the uploaded file into there
             $filepath = $i->getLocalFileName();
-            $pieces = explode('/', $filepath);
-            $dir_1 = $pieces[0];
-            $dir_2 = $pieces[1];
-            $dir_3 = $pieces[2];
-
-            $image_filename = $pieces[3];  // the image is already using its final name at this point
+            $image_filename = pathinfo($filepath, PATHINFO_BASENAME);
             $protected_filepath = $this->odr_crypto_dir.'/'.$filepath;
 
             // Need to ensure the segregation directories exist first...
-            self::ensureDirectoriesExist($this->odr_crypto_dir, $dir_1, $dir_2, $dir_3);
+            self::ensureDirectoriesExist($this->odr_crypto_dir, $i);
 
             // ...after which the image can get moved into its new home
             $protected_dirname = pathinfo($protected_filepath, PATHINFO_DIRNAME);
@@ -233,7 +229,7 @@ class ODRFileService
             // If the image is supposed to be public, then might as well create the symlink immediately
             if ( $i->isPublic() ) {
                 // Need to check whether the segregation directories for the image exist...
-                self::ensureDirectoriesExist($this->odr_web_dir.$this->odr_images_directory, $dir_1, $dir_2, $dir_3);
+                self::ensureDirectoriesExist($this->odr_web_dir.$this->odr_images_directory, $i);
 
                 // ...now that they're guaranteed to exist, create the symlink
                 $accessible_filepath = $this->odr_web_dir.$this->odr_images_directory.'/'.$filepath;
@@ -310,48 +306,51 @@ class ODRFileService
         if ( !file_exists($filepath) )
             throw new ODRNotFoundException('The image at "'.$filepath.'" does not exist on the server', true, 0xedbb893c);
 
+        // ----------------------------------------
+        // Create thumbnails (and any other reiszed versions) of the original image before anything
+        //  happens
+        $resized_images = $this->entity_creation_service->createResizedImages($existing_image, $filepath, true);
+
+
+        // ----------------------------------------
         // The original image entity should have its height/width updated to match the image file on
         //  the server
         $sizes = getimagesize($filepath);
         $existing_image->setimageWidth($sizes[0]);
         $existing_image->setimageHeight($sizes[1]);
+        $existing_image->setOriginalChecksum( md5_file($filepath) );
         $this->em->persist($existing_image);
+
+        // Mark the meta entry as updated
+        $im_meta = $existing_image->getImageMeta();
+        $im_meta->setUpdatedBy($user);
+        $im_meta->setUpdated(new \DateTime());
+        $this->em->persist($im_meta);
+
+        // Move the uploaded image into the not-web-accessible directory
+        $existing_filepath = $existing_image->getLocalFileName();
+        $protected_filepath = $this->odr_crypto_dir.'/'.$existing_filepath;
+        rename($filepath, $protected_filepath);
 
 
         // ----------------------------------------
-        // Create thumbnails (and any other reiszed versions) of the original image before anything
-        //  happens
-        $all_images = $this->entity_creation_service->createResizedImages($existing_image, $filepath, true);
-        // The thumbnails and the original image all need the same steps performed...
-        $all_images[] = $existing_image;
-
-        // The images should all be in the upload directory
+        // The resized images should all be in the upload directory
         $dirname = pathinfo($filepath, PATHINFO_DIRNAME);
-        foreach ($all_images as $i) {
+        foreach ($resized_images as $i) {
             // Set the correct checksum prior to moving it back into the non-web-accessible space
             $filename = $i->getFilename();
             $new_filepath = $dirname.'/'.$filename;
             $i->setOriginalChecksum( md5_file($new_filepath) );
             $this->em->persist($i);
 
-            // Mark the meta entry as updated
-            if ( $i->getOriginal() ) {
-                // ...but only if this is the "original" image, because the resized versions do not
-                //  have meta entries
-                $im_meta = $i->getImageMeta();
-                $im_meta->setUpdatedBy($user);
-                $im_meta->setUpdated(new \DateTime());
-                $this->em->persist($im_meta);
-            }
-
             // Move the uploaded image into the not-web-accessible directory
             $existing_filepath = $i->getLocalFileName();
             $protected_filepath = $this->odr_crypto_dir.'/'.$existing_filepath;
             rename($new_filepath, $protected_filepath);
-
-            // Don't need to delete symlinks or ensure directories exist, because neither the uuid
-            //  nor the public status changed
         }
+
+        // Don't need to delete symlinks or ensure directories exist, because neither the uuid
+        //  nor the public status changed
 
         $this->em->flush();
 
@@ -406,5 +405,76 @@ class ODRFileService
 //            if ( $this->container->getParameter('kernel.environment') === 'dev' )
 //                throw $e;
         }
+    }
+
+
+    /**
+     * Creates (but does not start) a Symfony StreamedResponse to permit downloading of any size of file.
+     *
+     * @param File|Image $file
+     * @param string $absolute_filepath
+     *
+     * @throws \Exception
+     *
+     * @return StreamedResponse
+     */
+    public function createDownloadResponse($file, $absolute_filepath)
+    {
+        $response = new StreamedResponse();
+
+        // If the File/Image doesn't exist, then this function can't continue
+        if ( !file_exists($absolute_filepath) )
+            throw new ODRNotFoundException('"'.$absolute_filepath.'" does not exist', true);
+
+        $handle = fopen($absolute_filepath, 'r');
+        if ($handle === false)
+            throw new ODRException('Unable to open existing file at "'.$absolute_filepath.'"', true);
+
+        // Attach the original filename to the download
+        $display_filename = $file->getOriginalFileName();
+        if ($display_filename == null) {
+            $default_filename = 'File_'.$file->getUniqueId().'.'.$file->getExt();
+            if ( $file instanceof Image )
+                $default_filename = 'Image_'.$file->getUniqueId().'.'.$file->getExt();
+
+            $display_filename = $default_filename;
+        }
+
+        // Set up a response to send the file/image back
+        $response->setPrivate();
+        $response->headers->set('Content-Type', mime_content_type($absolute_filepath));
+        $response->headers->set('Content-Length', filesize($absolute_filepath));
+//        $response->headers->set('Content-Disposition', 'attachment; filename="'.$display_filename.'";');
+        $type = 'attachment;';
+        if ( $file instanceof Image )
+            $type = 'inline;';
+        $response->headers->set('Content-Disposition', $type.' filename="'.$display_filename.'";');
+
+        // Have to specify all these properties just so that the last one can be false...otherwise Flow.js can't keep track of the progress
+        $response->headers->setCookie(
+            \Symfony\Component\HttpFoundation\Cookie::create(
+                'fileDownload',  // name
+                'true',          // value
+                0,               // duration set to 'session'
+                '/',             // default path
+                null,            // default domain
+                false,           // don't require HTTPS
+                false
+            )
+        );
+
+        //$response->sendHeaders();
+
+        // Use symfony's StreamedResponse to send the decrypted file back in chunks to the user
+        $response->setCallback(function () use ($handle): void {
+            while (!feof($handle)) {
+                $buffer = fread($handle, 65536);    // attempt to send 64Kb at a time
+                echo $buffer;
+                flush();
+            }
+            fclose($handle);
+        });
+
+        return $response;
     }
 }

@@ -183,8 +183,8 @@ class JSmolTriggerController extends ODRCustomController
             if ($file == null)
                 throw new ODRNotFoundException('File');
 
-            // Files that aren't done encrypting shouldn't be downloaded
-            if ($file->getEncryptKey() === '')
+            // Files that aren't done uploading shouldn't be downloaded
+            if ($file->getOriginalChecksum() === '')
                 throw new ODRNotFoundException('File');
 
             // For this action specifically, ensure the file is public
@@ -206,17 +206,11 @@ class JSmolTriggerController extends ODRCustomController
 //                $site_baseurl = $this->getParameter('wordpress_site_baseurl');
 
 
-            // ...and also ensure the file is decrypted, so JSmol can load it directly
-            $local_filename = $file->getLocalFileName();
+            // ...so ensure the file exists on the server for JSmol to load
+            $crypto_service->getFileDownloadPath($file);
+            $local_filename = $this->getParameter('odr_files_directory').'/'.$file->getLocalFileName();
             if ( !str_starts_with($local_filename, '/') )
                 $local_filename = '/'.$local_filename;
-
-            $odr_web_directory = $this->getParameter('odr_web_directory');
-            if ( !file_exists($odr_web_directory.$local_filename) ) {
-                // File does not exist on the server...decrypt it
-                // Don't need random filename shennanigans, because the file is guaranteed to be public
-                $crypto_service->decryptFile($file->getId());
-            }
 
             $return['d'] = $templating->render(
                 '@ODROpenRepositoryGraph/RRUFF/JSmolTrigger/jsmol_trigger_remodal_content.html.twig',

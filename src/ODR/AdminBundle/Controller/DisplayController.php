@@ -16,7 +16,6 @@
 namespace ODR\AdminBundle\Controller;
 
 
-use Psr\Log\LoggerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\Controller;
 
 // Entities
@@ -39,6 +38,7 @@ use ODR\AdminBundle\Component\Service\CryptoService;
 use ODR\AdminBundle\Component\Service\DatabaseInfoService;
 use ODR\AdminBundle\Component\Service\DatarecordInfoService;
 use ODR\AdminBundle\Component\Service\DatatreeInfoService;
+use ODR\AdminBundle\Component\Service\ODRFileService;
 use ODR\AdminBundle\Component\Service\ODRRenderService;
 use ODR\AdminBundle\Component\Service\ODRTabHelperService;
 use ODR\AdminBundle\Component\Service\PaginationHelperService;
@@ -50,6 +50,7 @@ use ODR\OpenRepository\SearchBundle\Component\Service\SearchKeyService;
 use ODR\OpenRepository\SearchBundle\Component\Service\SearchRedirectService;
 // Symfony
 use Doctrine\DBAL\ArrayParameterType;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\File\Exception\FileNotFoundException;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -78,6 +79,7 @@ class DisplayController extends ODRCustomController
         $search_service,
         $search_key_service,
         private readonly CryptoService $crypto_service,
+        private readonly ODRFileService $odr_file_service,
         private readonly PaginationHelperService $pagination_helper_service,
         private readonly SearchAPIService $search_api_service,
         private readonly SearchRedirectService $search_redirect_service,
@@ -494,162 +496,6 @@ class DisplayController extends ODRCustomController
     }
 
 
-//    /**
-//     * Starts the process of downloading a file from the server.
-//     *
-//     * @param integer $file_id The database id of the file to download.
-//     * @param Request $request
-//     *
-//     * @return Response
-//     */
-//    public function filedownloadstartAction($file_id, Request $request)
-//    {
-//        $return = [];
-//        $return['r'] = 0;
-//        $return['t'] = 'html';
-//        $return['d'] = '';
-//
-//        try {
-//            // ----------------------------------------
-//            // Grab necessary objects
-//            /** @var \Doctrine\ORM\EntityManager $em */
-//            $em = $this->container->get('doctrine')->getManager();
-//            $redis_prefix = $this->getParameter('memcached_key_prefix');     // debug purposes only
-//
-//            /** @var PermissionsManagementService $permissions_service */
-//            $permissions_service = $this->permissions_management_service;
-//
-//
-//            // Locate the file in the database
-//            /** @var File $file */
-//            $file = $em->getRepository('ODR\AdminBundle\Entity\File')->find($file_id);
-//            if ($file == null)
-//                throw new ODRNotFoundException('File');
-//
-//            $datafield = $file->getDataField();
-//            if ($datafield->getDeletedAt() != null)
-//                throw new ODRNotFoundException('Datafield');
-//            $datarecord = $file->getDataRecord();
-//            if ($datarecord->getDeletedAt() != null)
-//                throw new ODRNotFoundException('Datarecord');
-//            $datatype = $datarecord->getDataType();
-//            if ($datatype->getDeletedAt() != null)
-//                throw new ODRNotFoundException('Datatype');
-//
-//            // Files that aren't done encrypting shouldn't be downloaded
-//            if ($file->getEncryptKey() === '')
-//                throw new ODRNotFoundException('File');
-//
-//
-//            // ----------------------------------------
-//            // First, ensure user is permitted to download
-//            /** @var ODRUser $user */
-//            $user = $this->container->get('security.token_storage')->getToken()?->getUser() ?? 'anon.';
-//
-//            if ( !$permissions_service->canViewFile($user, $file) )
-//                throw new ODRForbiddenException();
-//            // ----------------------------------------
-//
-//
-//            // ----------------------------------------
-//            // Determine the decrypted filename
-//            $filename = 'File_'.$file_id.'.'.$file->getExt();
-//            if ( !$file->isPublic() )
-//                $filename = md5($file->getOriginalChecksum().'_'.$file_id.'_'.$user->getId()).'.'.$file->getExt();
-//
-//            // Ensure file exists before attempting to download it
-//            $local_filepath = realpath( $this->getParameter('odr_web_directory').'/'.$file->getUploadDir().'/'.$filename );
-//            if ( !file_exists($local_filepath) ) {
-//                // Need to decrypt the file...generate the url for cURL to use
-//                $url = $this->generateUrl('odr_crypto_request', [], UrlGeneratorInterface::ABSOLUTE_URL);
-//                $pheanstalk = $this->container->get('pheanstalk');
-//                $api_key = $this->getParameter('beanstalk_api_key');
-//
-//                // Schedule a beanstalk job to start decrypting the file
-//                $priority = 1024;   // should be roughly default priority
-//                $payload = json_encode(
-//                    [
-//                        "object_type" => 'File',
-//                        "object_id" => $file_id,
-//                        "crypto_type" => 'decrypt',
-//
-//                        "local_filename" => $filename,
-//                        "archive_filepath" => '',
-//                        "desired_filename" => '',
-//
-//                        "redis_prefix" => $redis_prefix,    // debug purposes only
-//                        "url" => $url,
-//                        "api_key" => $api_key,
-//                    ]
-//                );
-//
-//                $delay = 0;
-//                $pheanstalk->useTube('crypto_requests')->put($payload, $priority, $delay);
-//
-//                // Return a URL to monitor decryption progress
-//                $monitor_url = $this->generateUrl('odr_get_file_decrypt_progress', ['file_id' => $file_id]);
-//
-//                $response = new JsonResponse([]);
-//                $response->setStatusCode(202);
-//                $response->headers->set('Location', $monitor_url);
-//
-//                return $response;
-//            }
-//            else {
-//                // File already exists, determine whether it's done decrypting yet
-//                clearstatcache(true, $local_filepath);
-//                $current_filesize = filesize($local_filepath);
-//
-//                if ( $file->getFilesize() == $current_filesize ) {
-//                    // File exists and is fully decrypted, determine path to download it
-//                    $download_url = $this->generateUrl('odr_file_download', ['file_id' => $file_id]);
-//
-//                    // Return a link to the download URL
-//                    $response = new JsonResponse([]);
-//                    $response->setStatusCode(200);
-//                    $response->headers->set('Location', $download_url);
-//
-//                    return $response;
-//                }
-//                else if ( $file->getFilesize() < $current_filesize ) {
-//                    // Return a URL to monitor decryption progress
-//                    $monitor_url = $this->generateUrl('odr_get_file_decrypt_progress', ['file_id' => $file_id]);
-//
-//                    $response = new JsonResponse([]);
-//                    $response->setStatusCode(202);
-//                    $response->headers->set('Location', $monitor_url);
-//
-//                    return $response;
-//                }
-//                else {
-//                    // ...this seems to only happen when the encrypted files in the crypto dir have
-//                    //  been manually replaced, but...
-//                    if ( file_exists($local_filepath) )
-//                        unlink( $local_filepath );
-//                    else
-//                        throw new ODRException('file does not exist, but too much of it is decrypted??');
-//
-//                    // Return a URL to monitor decryption progress
-//                    $monitor_url = $this->generateUrl('odr_get_file_decrypt_progress', ['file_id' => $file_id]);
-//
-//                    $response = new JsonResponse([]);
-//                    $response->setStatusCode(202);
-//                    $response->headers->set('Location', $monitor_url);
-//
-//                    return $response;
-//                }
-//            }
-//        }
-//        catch (\Exception $e) {
-//            $source = 0xcc3f073c;
-//            if ($e instanceof ODRException)
-//                throw new ODRException($e->getMessage(), $e->getStatusCode(), $e->getSourceCode($source), $e);
-//            else
-//                throw new ODRException($e->getMessage(), 500, $source, $e);
-//        }
-//    }
-
-
     /**
      * TODO
      *
@@ -673,6 +519,8 @@ class DisplayController extends ODRCustomController
 
             /** @var CryptoService $crypto_service */
             $crypto_service = $this->crypto_service;
+            /** @var ODRFileService $odr_file_service */
+            $odr_file_service = $this->odr_file_service;
             /** @var PermissionsManagementService $permissions_service */
             $permissions_service = $this->permissions_management_service;
             /** @var StatisticsService $statistics_service */
@@ -680,8 +528,8 @@ class DisplayController extends ODRCustomController
             /** @var LoggerInterface $logger */
             $logger = $this->container->get('logger');
 
-            $start = microtime(true);
-            $logger->debug('start: '.$start);
+//            $start = microtime(true);
+//            $logger->debug('start: '.$start);
 
             // Locate the file in the database
             /** @var File $file */
@@ -700,44 +548,17 @@ class DisplayController extends ODRCustomController
                     'nonpublic_date' => '2200-01-01 00:00:00',
                 ]
             );
+            // NOTE - oddly enough, this query seems to be faster than splitting it apart
+
             // 'non_public_date' => '2200-01-01 00:00:00'
             // AND fm.publicDate != :non_public_date
             // AND f.deletedAt IS NULL AND fm.deletedAt IS NULL
             // print $query->getSql();exit();
-            $sql = $query->getSQL();
 
             $files = $query->getArrayResult();
             $em->getFilters()->enable('softdeleteable');
-            $output_file = null;
-//            foreach ($files as $file) {
-//                // var_dump($file);
-//                /** @var File $file */
-//                $fileMeta = $em->getRepository('ODR\AdminBundle\Entity\FileMeta')
-//                    ->findBy(['file' => $file['id']]);
-//                // var_dump($fileMeta);
-//                // if(is_null($fileMeta)) { // what was this doing
-//                if(is_array($fileMeta)) {
-//                    for($i = 0; $i < count($fileMeta); $i++) {
-//                        // if($fileMeta[$i]->deletedAt == null
-//                            // && $fileMeta[$i]->publicDate != '2200-01-01 00:00:00'                ) {
-//                        if($fileMeta[$i]->getDeletedAt() == null
-//                            && $fileMeta[$i]->getPublicDate() != '2200-01-01 00:00:00'                ) {
-//                            $output_file = $file;
-//                            break;
-//                        }
-//                    }
-//                }
-//                else if(is_object($fileMeta)) {
-//                    // if($fileMeta->deletedAt == null
-//                        // && $fileMeta->publicDate != '2200-01-01 00:00:00'                ) {
-//                    if($fileMeta->getDeletedAt() == null
-//                        && $fileMeta->getPublicDate() != '2200-01-01 00:00:00'                ) {
-//                        $output_file = $file;
-//                        break;
-//                    }
-//                }
-//            }
 
+            $output_file = null;
             foreach ($files as $file) {
                 $output_file = $file;
                 break;
@@ -762,7 +583,7 @@ class DisplayController extends ODRCustomController
                 throw new ODRNotFoundException('Datatype');
 
             // Files that aren't done encrypting shouldn't be downloaded
-            if ($file->getEncryptKey() === '')
+            if ($file->getOriginalChecksum() === '')
                 throw new ODRNotFoundException('File');
 
 
@@ -777,43 +598,9 @@ class DisplayController extends ODRCustomController
 
 
             // ----------------------------------------
-//            // Ensure file exists before attempting to download it
-//            $filename = 'File_'.$output_file['id'].'.'.$file->getExt();
-//            if ( !$file->isPublic() )
-//                $filename = md5($file->getOriginalChecksum().'_'.$output_file['id'].'_'.$user->getId()).'.'.$file->getExt();
-//
-////            $local_filepath = realpath( $this->getParameter('odr_web_directory').'/'.$this->getParameter('odr_files_directory').'/'.$filename );
-////            if (!$local_filepath) {
-////                // If file doesn't exist, and user has permissions...just decrypt it directly?
-////                // TODO - don't really like this, but downloading a file via table theme or interactive graph feature can't get at non-public files otherwise...
-//                $local_filepath = $crypto_service->decryptFile($file->getId(), $filename);
-////            }
-//
-//            if (!$local_filepath)
-//                throw new FileNotFoundException($local_filepath);
-
-            // How to download the file depends on whether it's public or not...
-            $filename = 'File_'.$file->getId().'.'.$file->getExt();
-            $protected_filepath = $this->getParameter('odr.crypto.temp_folder').'/'.$filename;
-
-            // If the file still only exists in encrypted format, then fix that
-            if ( !file_exists($protected_filepath) )
-                $crypto_service->decryptFile($file->getId(), $filename);
-
-            // Where the file is downloaded from depends on its public status...
-            if ( !$file->isPublic() ) {
-                // If the file isn't public, then stream a download from the non-web-accessible directory
-                $response = self::createDownloadResponse($file, $protected_filepath);
-            }
-            else {
-                // If the file is public, then might as well ensure the symlink exists
-                $accessible_filepath = $this->getParameter('odr_web_directory').$this->getParameter('odr_files_directory').'/'.$filename;
-                if ( !file_exists($accessible_filepath) )
-                    symlink($protected_filepath, $accessible_filepath);
-
-                // Afterwards, stream a download from the web-accessible directory
-                $response = self::createDownloadResponse($file, $accessible_filepath);
-            }
+            // Ensure the file exists before attempting to download it
+            $filepath = $crypto_service->getFileDownloadPath($file);
+            $response = $odr_file_service->createDownloadResponse($file, $filepath);
 
             // Log the download for statistics
             $ip_address = $request->getClientIp();
@@ -827,15 +614,9 @@ class DisplayController extends ODRCustomController
                 $datarecord->getId()
             );
 
-//            $response = self::createDownloadResponse($file, $local_filepath);
-//
-//            // If the file is non-public, then delete it off the server...despite technically being deleted prior to serving the download, it still works
-//            if ( !$file->isPublic() && file_exists($local_filepath) )
-//                unlink($local_filepath);
-
-            $end = microtime(true);
-            $logger->debug('end: '.$end);
-            $logger->debug('duration: '.($end-$start));
+//            $end = microtime(true);
+//            $logger->debug('end: '.$end);
+//            $logger->debug('duration: '.($end-$start));
 
             return $response;
         }
@@ -853,159 +634,6 @@ class DisplayController extends ODRCustomController
         }
     }
 
-    public function fileDownloadByNameAltAction($file_name, $datatype_id, Request $request) {
-        $return = [];
-        $return['r'] = 0;
-        $return['t'] = 'html';
-        $return['d'] = '';
-
-        try {
-            // ----------------------------------------
-            // Grab necessary objects
-            /** @var \Doctrine\ORM\EntityManager $em */
-            $em = $this->container->get('doctrine')->getManager();
-            $conn = $em->getConnection();
-
-            /** @var CryptoService $crypto_service */
-            $crypto_service = $this->crypto_service;
-            /** @var PermissionsManagementService $permissions_service */
-            $permissions_service = $this->permissions_management_service;
-            /** @var StatisticsService $statistics_service */
-            $statistics_service = $this->statistics_service;
-            /** @var LoggerInterface $logger */
-            $logger = $this->container->get('logger');
-
-            $start = microtime(true);
-            $logger->debug('alt start: '.$start);
-
-
-            $query =
-               'SELECT df.id AS df_id
-                FROM odr_data_type dt
-                LEFT JOIN odr_data_fields df ON (df.data_type_id = dt.id AND df.deletedAt IS NULL)
-                LEFT JOIN odr_data_fields_meta dfm ON (dfm.data_field_id = df.id AND dfm.deletedAt IS NULL)
-                WHERE df.data_type_id = :datatype_id AND dfm.field_type_id = 2
-                AND dt.deletedAt IS NULL';
-            $params = ['datatype_id' => $datatype_id];
-            $results = $conn->fetchAllAssociative($query, $params);
-
-            $df_list = [];
-            foreach ($results as $result)
-                $df_list[] = $result['df_id'];
-
-            if ( empty($df_list) )
-                throw new ODRNotFoundException('Datatype');
-
-            $df_list = implode(',', $df_list);
-
-            $query =
-                'SELECT dr.id AS dr_id, f.id AS file_id
-                FROM odr_file_meta fm
-                LEFT JOIN odr_file f ON (fm.file_id = f.id AND f.deletedAt IS NULL)
-                LEFT JOIN odr_data_record_fields drf ON (f.data_record_fields_id = drf.id AND drf.data_field_id IN (:df_list) AND drf.deletedAt IS NULL)
-                LEFT JOIN odr_data_record dr ON (drf.data_record_id = dr.id AND dr.deletedAt IS NULL)
-                WHERE fm.original_file_name LIKE :filename AND fm.public_date != "2200-01-01 00:00:00"
-                AND f.encrypt_key != ""
-                AND f.deletedAt IS NULL AND drf.deletedAt IS NULL AND dr.deletedAt IS NULL';
-            $params = [
-                'df_list' => $df_list,
-                'filename' => $file_name
-            ];
-            $results = $conn->fetchAllAssociative($query, $params);
-
-            $file_id = $datarecord_id = null;
-            foreach ($results as $result) {
-                $file_id = $result['file_id'];
-                $datarecord_id = $result['dr_id'];
-            }
-
-            if ( is_null($file_id) )
-                throw new ODRNotFoundException('File');
-
-
-            /** @var File $file */
-            $file = $em->getRepository('ODR\AdminBundle\Entity\File')->find($file_id);
-            if ($file == null)
-                throw new ODRNotFoundException('File');
-
-//            $datafield = $file->getDataField();
-//            if ($datafield->getDeletedAt() != null)
-//                throw new ODRNotFoundException('Datafield');
-//            $datarecord = $file->getDataRecord();
-//            if ($datarecord->getDeletedAt() != null)
-//                throw new ODRNotFoundException('Datarecord');
-//            $datatype = $datarecord->getDataType();
-//            if ($datatype->getDeletedAt() != null)
-//                throw new ODRNotFoundException('Datatype');
-//
-//            // Files that aren't done encrypting shouldn't be downloaded
-//            if ($file->getEncryptKey() === '')
-//                throw new ODRNotFoundException('File');
-
-
-            // ----------------------------------------
-            // First, ensure user is permitted to download
-            /** @var ODRUser $user */
-            $user = $this->container->get('security.token_storage')->getToken()?->getUser() ?? 'anon.';
-
-            if ( !$permissions_service->canViewFile($user, $file) )
-                throw new ODRForbiddenException();
-            // ----------------------------------------
-
-
-            // ----------------------------------------
-            // Ensure file exists before attempting to download it
-            $filename = 'File_'.$file_id.'.'.$file->getExt();
-//            if ( !$file->isPublic() )
-//                $filename = md5($file->getOriginalChecksum().'_'.$output_file['id'].'_'.$user->getId()).'.'.$file->getExt();
-
-            $local_filepath = realpath( $this->getParameter('odr_web_directory').'/'.$file->getUploadDir().'/'.$filename );
-            if (!$local_filepath) {
-                // If file doesn't exist, and user has permissions...just decrypt it directly?
-                // TODO - don't really like this, but downloading a file via table theme or interactive graph feature can't get at non-public files otherwise...
-                $local_filepath = $crypto_service->decryptFile($file->getId(), $filename);
-            }
-
-            if (!$local_filepath)
-                throw new FileNotFoundException($local_filepath);
-
-            // Log the download for statistics
-            $ip_address = $request->getClientIp();
-            $user_agent = $request->headers->get('User-Agent');
-            $statistics_service->logFileDownload(
-                $file_id,
-                $datatype_id,
-                $user,
-                $ip_address,
-                $user_agent,
-                $datarecord_id
-            );
-
-            $response = self::createDownloadResponse($file, $local_filepath);
-
-            // If the file is non-public, then delete it off the server...despite technically being deleted prior to serving the download, it still works
-            if ( !$file->isPublic() && file_exists($local_filepath) )
-                unlink($local_filepath);
-
-            $end = microtime(true);
-            $logger->debug('alt end: '.$end);
-            $logger->debug('alt duration: '.($end-$start));
-
-            return $response;
-        }
-        catch (\Exception $e) {
-            // Usually this'll be called via the jQuery fileDownload plugin, and therefore need a json-format error
-            // But in the off-chance it's a direct link, then the error format needs to remain html
-            if ( $request->query->has('error_type') && $request->query->get('error_type') == 'json' )
-                $request->setRequestFormat('json');
-
-            $source = 0xeeaf3eef3;
-            if ($e instanceof ODRException)
-                throw new ODRException($e->getMessage(), $e->getStatusCode(), $e->getSourceCode($source), $e);
-            else
-                throw new ODRException($e->getMessage(), 500, $source, $e);
-        }
-    }
 
     /**
      * Creates a Symfony response that so browsers can download files from the server.
@@ -1030,6 +658,8 @@ class DisplayController extends ODRCustomController
 
             /** @var CryptoService $crypto_service */
             $crypto_service = $this->crypto_service;
+            /** @var ODRFileService $odr_file_service */
+            $odr_file_service = $this->odr_file_service;
             /** @var PermissionsManagementService $permissions_service */
             $permissions_service = $this->permissions_management_service;
             /** @var StatisticsService $statistics_service */
@@ -1070,7 +700,7 @@ class DisplayController extends ODRCustomController
             // ----------------------------------------
             // Ensure the file exists before attempting to download it
             $filepath = $crypto_service->getFileDownloadPath($file);
-            $response = self::createDownloadResponse($file, $filepath);
+            $response = $odr_file_service->createDownloadResponse($file, $filepath);
 
             // Log the download for statistics
             $ip_address = $request->getClientIp();
@@ -1102,77 +732,6 @@ class DisplayController extends ODRCustomController
 
 
     /**
-     * Creates (but does not start) a Symfony StreamedResponse to permit downloading of any size of file.
-     *
-     * @param File|Image $file
-     * @param string $absolute_filepath
-     *
-     * @throws \Exception
-     *
-     * @return StreamedResponse
-     */
-    private function createDownloadResponse($file, $absolute_filepath)
-    {
-        $response = new StreamedResponse();
-
-        // If the File/Image doesn't exist, then this function can't continue
-        if ( !file_exists($absolute_filepath) )
-            throw new ODRNotFoundException('"'.$absolute_filepath.'" does not exist', true);
-
-        $handle = fopen($absolute_filepath, 'r');
-        if ($handle === false)
-            throw new ODRException('Unable to open existing file at "'.$absolute_filepath.'"', true);
-
-        // Attach the original filename to the download
-        $display_filename = $file->getOriginalFileName();
-        if ($display_filename == null) {
-            $default_filename = 'File_'.$file->getId().'.'.$file->getExt();
-            if ( $file instanceof Image )
-                $default_filename = 'Image_'.$file->getId().'.'.$file->getExt();
-
-            $display_filename = $default_filename;
-        }
-
-        // Set up a response to send the file/image back
-        $response->setPrivate();
-        $response->headers->set('Content-Type', mime_content_type($absolute_filepath));
-        $response->headers->set('Content-Length', filesize($absolute_filepath));
-//        $response->headers->set('Content-Disposition', 'attachment; filename="'.$display_filename.'";');
-        $type = 'attachment;';
-        if ( $file instanceof Image )
-            $type = 'inline;';
-        $response->headers->set('Content-Disposition', $type.' filename="'.$display_filename.'";');
-
-        // Have to specify all these properties just so that the last one can be false...otherwise Flow.js can't keep track of the progress
-        $response->headers->setCookie(
-            \Symfony\Component\HttpFoundation\Cookie::create(
-                'fileDownload',  // name
-                'true',          // value
-                0,               // duration set to 'session'
-                '/',             // default path
-                null,            // default domain
-                false,           // don't require HTTPS
-                false
-            )
-        );
-
-        //$response->sendHeaders();
-
-        // Use symfony's StreamedResponse to send the decrypted file back in chunks to the user
-        $response->setCallback(function () use ($handle): void {
-            while (!feof($handle)) {
-                $buffer = fread($handle, 65536);    // attempt to send 64Kb at a time
-                echo $buffer;
-                flush();
-            }
-            fclose($handle);
-        });
-
-        return $response;
-    }
-
-
-    /**
      * Creates a Symfony response that so browsers can download images from the server.
      *
      * @param integer $image_id The database_id of the image to download.
@@ -1196,6 +755,8 @@ class DisplayController extends ODRCustomController
             // print microtime(true) - $start . "<br />";
             /** @var CryptoService $crypto_service */
             $crypto_service = $this->crypto_service;
+            /** @var ODRFileService $odr_file_service */
+            $odr_file_service = $this->odr_file_service;
             /** @var PermissionsManagementService $permissions_service */
             $permissions_service = $this->permissions_management_service;
             /** @var StatisticsService $statistics_service */
@@ -1247,7 +808,7 @@ class DisplayController extends ODRCustomController
                 $datarecord->getId()
             );
 
-            if ( $image->isPublic() ) {
+            if ( $image->isPublic() && file_exists($filepath) ) {
                 $baseurl = $this->getParameter('site_baseurl');
                 if ( $this->getParameter('odr_wordpress_integrated') )
                     $baseurl = $this->getParameter('wordpress_site_baseurl');
@@ -1256,7 +817,7 @@ class DisplayController extends ODRCustomController
                 return $this->redirect($url, 301);
             }
             else {
-                $response = self::createDownloadResponse($image, $filepath);
+                $response = $odr_file_service->createDownloadResponse($image, $filepath);
                 return $response;
             }
         }

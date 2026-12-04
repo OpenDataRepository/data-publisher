@@ -58,6 +58,7 @@ use ODR\AdminBundle\Component\Service\DatabaseInfoService;
 use ODR\AdminBundle\Component\Service\DatarecordInfoService;
 use ODR\AdminBundle\Component\Service\DatatreeInfoService;
 use ODR\AdminBundle\Component\Service\EntityCreationService;
+use ODR\AdminBundle\Component\Service\EntityDeletionService;
 use ODR\AdminBundle\Component\Service\EntityMetaModifyService;
 use ODR\AdminBundle\Component\Service\ODRFileService;
 use ODR\AdminBundle\Component\Service\PermissionsManagementService;
@@ -100,6 +101,7 @@ class CSVImportController extends ODRCustomController
         private readonly CacheService $cache_service,
         private readonly CSVImportHelperService $csv_import_helper_service,
         private readonly EntityCreationService $entity_creation_service,
+        private readonly EntityDeletionService $entity_deletion_service,
         private readonly SortService $sort_service,
         private readonly TagHelperService $tag_helper_service,
         private readonly TrackedJobService $tracked_job_service,
@@ -3408,6 +3410,8 @@ print_r($new_mapping);
             $datatree_info_service = $this->datatree_info_service;
             /** @var EntityCreationService $entity_create_service */
             $entity_create_service = $this->entity_creation_service;
+            /** @var EntityDeletionService $entity_deletion_service */
+            $entity_deletion_service = $this->entity_deletion_service;
             /** @var EntityMetaModifyService $entity_modify_service */
             $entity_modify_service = $this->entity_meta_modify_service;
             /** @var SortService $sort_service */
@@ -3810,18 +3814,18 @@ exit();
                                     continue;
                                 }
 
-                                    // ...there are three possibilities...
+                                // ...there are three possibilities...
                                 if ( !isset($existing_files[$csv_filename]) ) {
                                     // ...need to add a new file/image
                                     if ( $typeclass === 'File' )
-                                        $upload_service->uploadNewFile($storage_filepath.'/'.$csv_filename, $user, $drf);
+                                        $odr_file_service->uploadNewFile($storage_filepath.'/'.$csv_filename, $user, $drf);
                                     else
-                                        $upload_service->uploadNewImage($storage_filepath.'/'.$csv_filename, $user, $drf);
+                                        $odr_file_service->uploadNewImage($storage_filepath.'/'.$csv_filename, $user, $drf);
 
                                     $status .= '      ...uploaded new '.$typeclass.' ("'.$csv_filename.'")'."\n";
 
                                     // The version of the file in the storage directory will get
-                                    //  deleted as part of the crypto worker job
+                                    //  deleted as part of the upload process
                                 }
                                 else if ( $existing_files[$csv_filename]->getOriginalChecksum() == md5_file($storage_filepath.'/'.$csv_filename) ) {
                                     // ...the specified file/image is already in datafield
@@ -3835,34 +3839,14 @@ exit();
                                 }
                                 else {
                                     // ...need to "update" the existing file/image
-                                    $status .= '      ...'.$typeclass.' ("'.$csv_filename.'") is different than existing version, "updating"...'."\n";
-
-                                    // Ensure no decrypted versions of the original file/image
-                                    //  remain on the server
                                     $old_obj = $existing_files[$csv_filename];
-                                    if ($typeclass == 'File') {
-                                        $filepath = $this->getParameter('odr_web_directory').'/'.$old_obj->getLocalFileName();
-                                        if ( file_exists($filepath) )
-                                            unlink($filepath);
-                                    }
-                                    else {
-                                        // Need to find the resized versions of the original image
-                                        /** @var Image[] $old_images */
-                                        $old_images = $em->getRepository('ODR\AdminBundle\Entity\Image')->findBy( ['parent' => $old_obj->getId()] );
-                                        $old_images[] = $old_obj;
-
-                                        foreach ($old_images as $img) {
-                                            $filepath = $this->getParameter('odr_web_directory').'/'.$img->getLocalFileName();
-                                            if ( file_exists($filepath) )
-                                                unlink($filepath);
-                                        }
-                                    }
+                                    $status .= '      ...'.$typeclass.' ("'.$csv_filename.'") is different than existing version, "updating"...'."\n";
 
                                     // "Upload" the new file/image
                                     if ( $typeclass === 'File' )
-                                        $upload_service->replaceExistingFile($old_obj, $storage_filepath.'/'.$csv_filename, $user);
+                                        $odr_file_service->replaceExistingFile($old_obj, $storage_filepath.'/'.$csv_filename, $user);
                                     else
-                                        $upload_service->replaceExistingImage($old_obj, $storage_filepath.'/'.$csv_filename, $user);
+                                        $odr_file_service->replaceExistingImage($old_obj, $storage_filepath.'/'.$csv_filename, $user);
                                 }
                             }
                         }
@@ -3870,9 +3854,7 @@ exit();
 
                         // ----------------------------------------
                         // Delete all files/images not listed in csv file if user selected that option
-                        $need_flush = false;
                         if ( isset($synch_columns[$column_num]) && $synch_columns[$column_num] == 1) {
-
                             // Grab all files/images (including thumbnails) uploaded to this datarecord/datafield
                             $query = $em->createQuery(
                                'SELECT e
@@ -3891,60 +3873,21 @@ exit();
                                         /** @var File $file */
                                         $status .= '      ...'.$typeclass.' ("'.$original_filename.'") not listed in csv file, deleting...'."\n";
 
-                                        // Delete the decrypted version of this file from the server, if it exists
-                                        $file_upload_path = $this->getParameter('odr_web_directory').'/uploads/files/';
-                                        $filename = 'File_'.$file->getId().'.'.$file->getExt();
-                                        $absolute_path = realpath($file_upload_path).'/'.$filename;
-
-                                        if ( file_exists($absolute_path) )
-                                            unlink($absolute_path);
-
-                                        // Save who deleted the file
-                                        $file->setDeletedBy($user);
-                                        $em->persist($file);
-                                        $em->flush($file);
-
-                                        // Delete the file entity and its associated metadata entry
-                                        $file_meta = $file->getFileMeta();
-                                        $file_meta->setDeletedAt(new \DateTime());
-                                        $em->persist($file_meta);
-
-                                        $file->setDeletedBy($user);
-                                        $file->setDeletedAt(new \DateTime());
-                                        $em->persist($file);
-
-                                        $need_flush = true;
+                                        // Delete the file from the server
+                                        $entity_deletion_service->deleteFile($file, $user);
                                     }
                                     else if ($typeclass == 'Image') {
                                         /** @var Image $file */
                                         if ($file->getOriginal() == 1) {
                                             $status .= '      ...'.$typeclass.' ("'.$original_filename.'") not listed in csv file, deleting...'."\n";
 
-                                            // Delete the image's associated metadata entry
-                                            $image_meta = $file->getImageMeta();
-                                            $image_meta->setDeletedAt(new \DateTime());
-                                            $em->persist($image_meta);
+                                            // Delete the image and its resizes from the server
+                                            $entity_deletion_service->deleteImage($file, $user);
                                         }
-
-                                        // Ensure no decrypted version of the image (or thumbnails)
-                                        //  exists on the server
-                                        $local_filepath = $this->getParameter('odr_web_directory').'/uploads/images/Image_'.$file->getId().'.'.$file->getExt();
-                                        if ( file_exists($local_filepath) )
-                                            unlink($local_filepath);
-
-                                        // Save who deleted the image
-                                        $file->setDeletedBy($user);
-                                        $file->setDeletedAt(new \DateTime());
-                                        $em->persist($file);
-
-                                        $need_flush = true;
                                     }
                                 }
                             }
                         }
-
-                        if ($need_flush)
-                            $em->flush();
                     }
                     else if ($typeclass == 'IntegerValue') {
                         if ( !isset($existing_storage_entities[$datafield->getId()]) && $column_data === '' ) {

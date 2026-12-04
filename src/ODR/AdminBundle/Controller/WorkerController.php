@@ -976,6 +976,8 @@ $ret .= '  Set current to '.$count."\n";
 
             // ----------------------------------------
             if ($crypto_type == 'encrypt') {
+                throw new ODRBadRequestException('deprecated');
+
                 if ( $local_filename === '' )
                     throw new ODRBadRequestException('Need $local_filename to encrypt');
 
@@ -995,6 +997,8 @@ $ret .= '  Set current to '.$count."\n";
                     $crypto_service->decryptObjectForArchive($object_type, $object_id, $local_filename, $desired_filename, $archive_filepath);
                 }
                 else {
+                    throw new ODRBadRequestException('deprecated');
+
                     // ...and store it on the server
                     if ($object_type === 'file')
                         $crypto_service->decryptFile($object_id, $local_filename);

@@ -116,7 +116,6 @@ services:
         arguments:
             $templating: '@twig'
             $crypto_service: '@odr.crypto_service'
-            $odr_web_directory: '%odr_web_directory%'
 
     odr_plugins.base.file_renamer:
         public: true

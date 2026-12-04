@@ -34,9 +34,10 @@ use ODR\AdminBundle\Component\Event\FilePostEncryptEvent;
 use ODR\AdminBundle\Exception\ODRBadRequestException;
 use ODR\AdminBundle\Exception\ODRException;
 use ODR\AdminBundle\Exception\ODRNotFoundException;
+// Services
+use ODR\AdminBundle\Component\Crypto\CryptoAdapter;
 // Other
 use Doctrine\ORM\EntityManager;
-use ODR\AdminBundle\Component\Crypto\CryptoAdapter;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
@@ -100,6 +101,31 @@ class CryptoService
 
 
     /**
+     * Ensures the given segregation directories exist.
+     *
+     * @param File|Image $file
+     */
+    private function ensureDirectoriesExist($basepath, $file)
+    {
+        $filepath = $file->getLocalFileName();
+        $pieces = explode('/', $filepath);
+        $dir_1 = $pieces[0];
+        $dir_2 = $pieces[1];
+        $dir_3 = $pieces[2];
+
+        $basedir = $basepath.'/'.$dir_1;
+        if ( !file_exists($basedir) )
+            mkdir($basedir);
+        $basedir .= '/'.$dir_2;
+        if ( !file_exists($basedir) )
+            mkdir($basedir);
+        $basedir .= '/'.$dir_3;
+        if ( !file_exists($basedir) )
+            mkdir($basedir);
+    }
+
+
+    /**
      * @deprecated
      * Wrapper function to set up decryption of a specific File.  The caller is responsible for
      * deleting decrypted versions of non-public Files off the server afterwards.
@@ -122,8 +148,8 @@ class CryptoService
         if ($file->getEncryptKey() === '')  // NOTE: now that encryption isn't used, this won't actually do anything
             throw new ODRNotFoundException('File');
 
-        if ($target_filename == '')
-            $target_filename = 'File_'.$file->getId().'.'.$file->getExt();
+//        if ($target_filename == '')
+//            $target_filename = 'File_'.$file->getId().'.'.$file->getExt();
 
 
 //        // Determine where the encrypted file is stored
@@ -142,35 +168,17 @@ class CryptoService
 //        return self::decryptworker($crypto_chunk_dir, $file->getEncryptKey(), $base_filepath, $target_filename);
 
 
-        // The decrypted file in the not-web-accessible directory should always be named with the file id
-        $protected_filename = 'File_'.$file->getId().'.'.$file->getExt();
-        $protected_filepath = $this->odr_crypto_dir.'/'.$protected_filename;
-        // The symlink in the web-accessible directory might need a different filename
-        $accessible_filepath = $this->odr_files_directory.'/'.$target_filename;
+        // Ensure the file is decrypted into the proper format/filename
+        $filename = $file->getLocalFileName();
+        if ( !file_exists($this->odr_crypto_dir.'/'.$filename) ) {
+            $this->logger->debug('CryptoService::decryptFile()...attempting to decrypt file '.$file_id.'...');
+            self::ensureDirectoriesExist($this->odr_crypto_dir, $file);
 
-        // If the file in the web-accessible directory is not a symlink, then delete it
-        if ( file_exists($accessible_filepath) && !is_link($accessible_filepath) )
-            unlink($accessible_filepath);
-
-        // If the file does not exist in the web-accessible directory...
-        if ( !file_exists($accessible_filepath) ) {
-            if ( !file_exists($protected_filepath) ) {
-                // Eventually, this should no longer be needed
-                $crypto_chunk_dir = $this->odr_crypto_dir.'/File_'.$file_id;
-                self::decryptworker($crypto_chunk_dir, $file->getEncryptKey(), $this->odr_crypto_dir, $protected_filename);
-            }
-
-            if ( file_exists($protected_filepath) ) {
-                // ...create a symlink in the web-accessible directory to the image in the not-web-accessible directory
-                symlink($protected_filepath, $accessible_filepath);
-            }
-            else if ( $this->env !== 'dev' ) {
-                throw new ODRException('Unable to decrypt file '.$file_id);
-            }
+            // Eventually, this should no longer be needed
+            $crypto_chunk_dir = $this->odr_crypto_dir.'/File_'.$file_id;
+            self::decryptworker($crypto_chunk_dir, $file->getEncryptKey(), $this->odr_crypto_dir, $filename);
+            $this->logger->debug('CryptoService::decryptFile()...decryption of file '.$file_id.' to "'.$this->odr_crypto_dir.'/'.$filename.'" complete');
         }
-
-        // At this point, a path to the web-accessible directory is guarateed to exist
-        return $accessible_filepath;
     }
 
 
@@ -197,8 +205,8 @@ class CryptoService
         if ($image->getEncryptKey() === '')
             throw new ODRNotFoundException('Image');
 
-        if ($target_filename == '')
-            $target_filename = 'Image_'.$image->getId().'.'.$image->getExt();
+//        if ($target_filename == '')
+//            $target_filename = 'Image_'.$image->getId().'.'.$image->getExt();
 
 //        // Determine where the encrypted file is stored
 //        $crypto_chunk_dir = $this->odr_crypto_dir.'/Image_'.$image_id;
@@ -215,35 +223,17 @@ class CryptoService
 //        return self::decryptworker($crypto_chunk_dir, $image->getEncryptKey(), $base_filepath, $target_filename);
 
 
-        // The decrypted image in the not-web-accessible directory should always be named with the image id
-        $protected_filename = 'Image_'.$image->getId().'.'.$image->getExt();
-        $protected_filepath = $this->odr_crypto_dir.'/'.$protected_filename;
-        // The symlink in the web-accessible directory might need a different filename
-        $accessible_filepath = $this->odr_images_directory.'/'.$target_filename;
+        // Ensure the image is decrypted into the proper format/filename
+        $filename = $image->getLocalFileName();
+        if ( !file_exists($this->odr_crypto_dir.'/'.$filename) ) {
+            $this->logger->debug('CryptoService::decryptImage()...attempting to decrypt image '.$image_id.'...');
+            self::ensureDirectoriesExist($this->odr_crypto_dir, $image);
 
-        // If the image in the web-accessible directory is not a symlink, then delete it
-        if ( file_exists($accessible_filepath) && !is_link($accessible_filepath) )
-            unlink($accessible_filepath);
-
-        // If the image does not exist in the web-accessible directory...
-        if ( !file_exists($accessible_filepath) ) {
-            if ( !file_exists($protected_filepath) ) {
-                // Eventually, this should no longer be needed
-                $crypto_chunk_dir = $this->odr_crypto_dir.'/Image_'.$image_id;
-                self::decryptworker($crypto_chunk_dir, $image->getEncryptKey(), $this->odr_crypto_dir, $protected_filename);
-            }
-
-            if ( file_exists($protected_filepath) ) {
-                // ...create a symlink in the web-accessible directory to the image in the not-web-accessible directory
-                symlink($protected_filepath, $accessible_filepath);
-            }
-            else if ( $this->env !== 'dev' ) {
-                throw new ODRException('Unable to decrypt image '.$image_id);
-            }
+            // Eventually, this should no longer be needed
+            $crypto_chunk_dir = $this->odr_crypto_dir.'/Image_'.$image_id;
+            self::decryptworker($crypto_chunk_dir, $image->getEncryptKey(), $this->odr_crypto_dir, $filename);
+            $this->logger->debug('CryptoService::decryptImage()...decryption of image '.$image_id.' to "'.$this->odr_crypto_dir.'/'.$filename.'" complete');
         }
-
-        // At this point, a path to the web-accessible directory is guarateed to exist
-        return $accessible_filepath;
     }
 
 
@@ -700,43 +690,42 @@ class CryptoService
      */
     public function getFileDownloadPath($file, $type = null)
     {
-        $file_id = $filename = $filepath = $is_public = null;
-        if ( $file instanceof File ) {
-            $file_id = $file->getId();
-            $filename = $file->getFilename();
-            $filepath = $file->getLocalFileName();
-            $is_public = $file->isPublic();
-        }
-        else if ( is_array($file) ){
+        if ( is_array($file) ) {
             $file_id = $file['id'];
-            $filepath = $file['localFileName'];
-            $filename = substr($filepath, 6);
-
-            $public_date = ($file['fileMeta']['publicDate'])->format('Y-m-d H:i:s');
-            $is_public = false;
-            if ( $public_date !== '2200-01-01 00:00:00' )
-                $is_public = true;
+            $file = $this->em->getRepository('ODR\AdminBundle\Entity\File')->find($file_id);
+            if ($file == null)
+                throw new ODRNotFoundException('File', 0xb167ee58);
         }
 
-        if ( is_null($file_id) || is_null($filename) || is_null($filepath) || is_null($is_public) )
-            throw new ODRBadRequestException('CryptoService::getFileDownloadPath() called with bad argument');
+        $file_id = $file->getId();
+        $filename = $file->getFilename();
+        $filepath = $file->getLocalFileName();
+        $is_public = $file->isPublic();
 
         $protected_filepath = $this->odr_crypto_dir.'/'.$filepath;
         $accessible_filepath = $this->odr_files_directory.'/'.$filepath;
+        $encrypted_filepath = $this->odr_crypto_dir.'/File_'.$file_id;
 
         // If the file still only exists in encrypted format, then fix that
-        if ( !file_exists($protected_filepath) )
-            self::decryptFile($file_id, $filename);
+        if ( file_exists($encrypted_filepath) ) {
+            if ( !file_exists($protected_filepath) )
+                self::decryptFile($file_id, $filename);
+        }
 
         if ( !$is_public ) {
             // If the file isn't public, then might as well ensure the symlink does not exist
-            if ( file_exists($accessible_filepath) )
+            if ( file_exists($accessible_filepath) ) {
                 unlink($accessible_filepath);
+                $this->logger->debug('CryptoService::getFileDownloadPath()...deleting symlink for file '.$file_id.' at "'.$accessible_filepath.'"');
+            }
         }
         else {
             // If the file is public, then might as well ensure the symlink exists
-            if ( !file_exists($accessible_filepath) )
+            if ( !file_exists($accessible_filepath) && file_exists($protected_filepath) ) {
+                self::ensureDirectoriesExist($this->odr_files_directory, $file);
                 symlink($protected_filepath, $accessible_filepath);
+                $this->logger->debug('CryptoService::getFileDownloadPath()...creating symlink for file '.$file_id.' at "'.$accessible_filepath.'"');
+            }
         }
 
         // If the caller wants a specific type of path, then return that...even if it might not
@@ -772,43 +761,42 @@ class CryptoService
      */
     public function getImageDownloadPath($image, $type = null)
     {
-        $image_id = $filename = $filepath = $is_public = null;
-        if ( $image instanceof Image ) {
-            $image_id = $image->getId();
-            $filename = $image->getFilename();
-            $filepath = $image->getLocalFileName();
-            $is_public = $image->isPublic();
-        }
-        else if ( is_array($image) ) {
+        if ( is_array($image) ) {
             $image_id = $image['id'];
-            $filepath = $image['localFileName'];
-            $filename = substr($filepath, 6);
-
-            $public_date = ($image['parent']['imageMeta']['publicDate'])->format('Y-m-d H:i:s');
-            $is_public = false;
-            if ( $public_date !== '2200-01-01 00:00:00' )
-                $is_public = true;
+            $image = $this->em->getRepository('ODR\AdminBundle\Entity\Image')->find($image_id);
+            if ($image == null)
+                throw new ODRNotFoundException('Image', 0x93373a4d);
         }
 
-        if ( is_null($image_id) || is_null($filename) || is_null($filepath) || is_null($is_public) )
-            throw new ODRBadRequestException('CryptoService::getImageDownloadPath() called with bad argument');
+        $image_id = $image->getId();
+        $filename = $image->getFilename();
+        $filepath = $image->getLocalFileName();
+        $is_public = $image->isPublic();
 
         $protected_filepath = $this->odr_crypto_dir.'/'.$filepath;
         $accessible_filepath = $this->odr_images_directory.'/'.$filepath;
+        $encrypted_filepath = $this->odr_crypto_dir.'/Image_'.$image_id;
 
         // If the file still only exists in encrypted format, then fix that
-        if ( !file_exists($protected_filepath) )
-            self::decryptImage($image_id, $filename);
+        if ( file_exists($encrypted_filepath) ) {
+            if ( !file_exists($protected_filepath) )
+                self::decryptImage($image_id, $filename);
+        }
 
         if ( !$is_public ) {
             // If the file isn't public, then might as well ensure the symlink does not exist
-            if ( file_exists($accessible_filepath) )
+            if ( file_exists($accessible_filepath) ) {
                 unlink($accessible_filepath);
+                $this->logger->debug('CryptoService::getImageDownloadPath()...deleting symlink for image '.$image_id.' at "'.$accessible_filepath.'"');
+            }
         }
         else {
             // If the file is public, then might as well ensure the symlink exists
-            if ( !file_exists($accessible_filepath) )
+            if ( !file_exists($accessible_filepath) && file_exists($protected_filepath) ) {
+                self::ensureDirectoriesExist($this->odr_images_directory, $image);
                 symlink($protected_filepath, $accessible_filepath);
+                $this->logger->debug('CryptoService::getImageDownloadPath()...creating symlink for image '.$image_id.' at "'.$accessible_filepath.'"');
+            }
         }
 
         // If the caller wants a specific type of path, then return that...even if it might not

@@ -236,6 +236,7 @@ services:
             $cache_service: '@odr.cache_service'
             $csv_import_helper_service: '@odr.csv_import_helper_service'
             $entity_creation_service: '@odr.entity_creation_service'
+            $entity_deletion_service: '@odr.entity_deletion_service'
             $sort_service: '@odr.sort_service'
             $tag_helper_service: '@odr.tag_helper_service'
             $tracked_job_service: '@odr.tracked_job_service'
@@ -279,6 +280,7 @@ services:
         arguments:
             <<: *odr_base_args
             $crypto_service: '@odr.crypto_service'
+            $odr_file_service: '@odr.file_service'
             $pagination_helper_service: '@odr.pagination_helper_service'
             $search_api_service: '@odr.search_api_service'
             $search_redirect_service: '@odr.search_redirect_service'

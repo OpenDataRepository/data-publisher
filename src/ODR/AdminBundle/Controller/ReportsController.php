@@ -1962,9 +1962,9 @@ class ReportsController extends ODRCustomController
 
 
     /**
-     * @deprecated
      * Returns a simple JSON array of progress made towards decrypting a given file.
      * TODO - allow for images as well?
+     * TODO - deprecate this?
      *
      * @param integer $file_id
      * @param Request $request
@@ -2003,7 +2003,7 @@ class ReportsController extends ODRCustomController
                 throw new ODRNotFoundException('Datatype');
 
             // Files that aren't done encrypting shouldn't be checked for decryption progress
-            if ($file->getEncryptKey() === '')
+            if ($file->getOriginalChecksum() === '')
                 throw new ODRNotFoundException('File');
 
             // --------------------
@@ -2026,7 +2026,7 @@ class ReportsController extends ODRCustomController
 
                 // If user has view permissions, show non-public sections of the datarecord
                 $can_view_datarecord = false;
-                if ( isset($datatype_permissions[ $datatype->getId() ]) && isset($datatype_permissions[ $datatype->getId() ][ 'dr_view' ]) )
+                if ( isset($datatype_permissions[ $datatype->getId() ][ 'dr_view' ]) )
                     $can_view_datarecord = true;
 
 
@@ -2046,19 +2046,34 @@ class ReportsController extends ODRCustomController
             // ----------------------------------------
             $progress = ['current_value' => 0, 'max_value' => 100, 'filename' => $file->getOriginalFileName()];
 
-            // Only need to check the non-web-accessible directory
-            $filename = 'File_'.$file->getId().'.'.$file->getExt();
-            $protected_filepath = $this->getParameter('odr.crypto.temp_folder').'/'.$filename;
+            // NOTE: not directly using crypto service here, since that will also attempt to "fix"
+            //  the file not existing
+            $filepath = $file->getLocalFileName();
+            if ( $file->isPublic() ) {
+                $filepath = $this->getParameter('odr_web_directory').$this->getParameter('odr_files_directory').'/'.$filepath;
 
-            if ( !file_exists($protected_filepath) ) {
-                // File doesn't exist, so no progress yet
+                if ( !file_exists($filepath) ) {
+                    // web-accessible symlink doesn't exist yet
+                }
+                else {
+                    // symlink does exist, so file is ready
+                    $progress['current_value'] = 100;
+                }
             }
             else {
-                // Grab current filesize of file
-                clearstatcache(true, $protected_filepath);
-                $current_filesize = filesize($protected_filepath);
+                // non-public files are in the non-web-accessible directory
+                $filepath = $this->getParameter('odr.crypto.temp_folder').'/'.$filepath;
 
-                $progress['current_value'] = intval( (floatval($current_filesize) / floatval($file->getFilesize()) ) * 100);
+                if ( !file_exists($filepath) ) {
+                    // File doesn't exist for some reason...
+                }
+                else {
+                    // Grab current filesize of file
+                    clearstatcache(true, $filepath);
+                    $current_filesize = filesize($filepath);
+
+                    $progress['current_value'] = intval( (floatval($current_filesize) / floatval($file->getFilesize()) ) * 100);
+                }
             }
 
             $return['d'] = $progress;
@@ -2078,9 +2093,9 @@ class ReportsController extends ODRCustomController
 
 
     /**
-     * @deprecated
      * Returns a simple JSON array of progress made towards encrypting a given file.
      * TODO - allow for images as well?
+     * TODO - deprecate this?
      *
      * @param integer $file_id
      * @param Request $request
@@ -2099,8 +2114,6 @@ class ReportsController extends ODRCustomController
             /** @var \Doctrine\ORM\EntityManager $em */
             $em = $this->container->get('doctrine')->getManager();
 
-            /** @var CacheService $cache_service*/
-            $cache_service = $this->cache_service;
             /** @var PermissionsManagementService $permissions_service */
             $permissions_service = $this->permissions_management_service;
 
@@ -2120,8 +2133,6 @@ class ReportsController extends ODRCustomController
             if ($datatype->getDeletedAt() != null)
                 throw new ODRNotFoundException('Datatype');
 
-            if ($file->getFilesize() == '')
-                throw new ODRException('Filesize not set');     // pretty sure this indicates an error
 
             // --------------------
             // Determine user privileges
@@ -2131,7 +2142,7 @@ class ReportsController extends ODRCustomController
 
             // If user has view permissions, show non-public sections of the datarecord
             $can_view_datarecord = false;
-            if ( isset($datatype_permissions[ $datatype->getId() ]) && isset($datatype_permissions[ $datatype->getId() ][ 'dr_view' ]) )
+            if ( isset($datatype_permissions[ $datatype->getId() ][ 'dr_view' ]) )
                 $can_view_datarecord = true;
 
 
@@ -2147,58 +2158,20 @@ class ReportsController extends ODRCustomController
                 throw new ODRForbiddenException();
             // --------------------
 
-            $progress = ['current_value' => 100, 'max_value' => 100, 'filename' => $file->getOriginalFileName()];
+            $progress = ['current_value' => 0, 'max_value' => 100, 'filename' => $file->getOriginalFileName()];
 
-            if ($file->getEncryptKey() !== '') {
-                // Figure out whether the cached version of this datarecord lists this file as fully
-                //  decrypted or not...
-                $grandparent_datarecord_id = $datarecord->getGrandparent()->getId();
+            $filepath = $file->getLocalFileName();
+            $filepath = $this->getParameter('odr.crypto.temp_folder').'/'.$filepath;
 
-                // Not using datarecord_info_service because we don't really care what's associated
-                //  with this datarecord, or want to rebuild the cache entry if it doesn't exist
-                $datarecord_data = $cache_service->get('cached_datarecord_'.$grandparent_datarecord_id);
-
-                if ($datarecord_data != false) {
-                    // Attempt to locate this file in the cached datarecord array
-                    $delete_cache_entries = true;
-                    if ( isset($datarecord_data[$datarecord->getId()]) ) {
-                        $drf_data = $datarecord_data[ $datarecord->getId() ]['dataRecordFields'];
-                        if ( isset($drf_data[ $datafield->getId() ]) ) {
-                            foreach ($drf_data[ $datafield->getId() ]['file'] as $num => $tmp_file) {
-                                if ( $tmp_file['id'] == $file->getId() ) {
-                                    if ( $tmp_file['original_checksum'] == '' )
-                                        $delete_cache_entries = true;
-                                    else
-                                        $delete_cache_entries = false;
-                                }
-                            }
-                        }
-                    }
-
-                    if ($delete_cache_entries) {
-                        // The file is fully encrypted, but the cached array entry doesn't properly
-                        //  reflect that...wipe the cache entry so they eventually get rebuilt
-                        $cache_service->delete('cached_datarecord_'.$grandparent_datarecord_id);
-                        $cache_service->delete('cached_table_data_'.$grandparent_datarecord_id);
-                    }
-                }
+            if ( !file_exists($filepath) ) {
+                // File isn't in the non-web-accessible space yet, so no progress has been made
             }
             else {
-                $crypto_dir = $this->getParameter('odr.crypto.temp_folder').'/File_'.$file_id;
-                $chunk_size = 2 * 1024 * 1024;  // 2Mb in bytes
+                // Grab current filesize of file
+                clearstatcache(true, $filepath);
+                $current_filesize = filesize($filepath);
 
-                $num_chunks = intval(floatval($file->getFilesize()) / floatval($chunk_size)) + 1;
-
-                // Going to have to use scandir() to count how many chunks have already been encrypted
-                if (file_exists($crypto_dir)) {
-                    $files = scandir($crypto_dir);
-                    // TODO - assumes linux machine
-                    $progress['current_value'] = intval((floatval(count($files) - 2) / floatval($num_chunks)) * 100);
-                }
-                else {
-                    // Encrypted directory doesn't exist yet, so no progress has been made
-                    $progress['current_value'] = 0;
-                }
+                $progress['current_value'] = intval( (floatval($current_filesize) / floatval($file->getFilesize()) ) * 100);
             }
 
             $return['d'] = $progress;
@@ -2218,8 +2191,8 @@ class ReportsController extends ODRCustomController
 
 
     /**
-     * @deprecated
      * Restarts a file encryption attempt.
+     * TODO - deprecate this?
      *
      * @param integer $file_id
      * @param Request $request
@@ -2234,6 +2207,8 @@ class ReportsController extends ODRCustomController
         $return['d'] = '';
 
         try {
+            throw new ODRNotImplementedException('Unable to retry encryption...inform the ODR team that apparently it is still required');
+
             // Grab necessary objects
             /** @var \Doctrine\ORM\EntityManager $em */
             $em = $this->container->get('doctrine')->getManager();
@@ -2257,12 +2232,13 @@ class ReportsController extends ODRCustomController
             if ($datatype->getDeletedAt() != null)
                 throw new ODRNotFoundException('Datatype');
 
-            if ($file->getEncryptKey() !== '') {
-                // File is already encrypted, silently return
-                $response = new Response(json_encode($return));
-                $response->headers->set('Content-Type', 'application/json');
-                return $response;
-            }
+            // NOTE: this doesn't have a correlated meaning after encryption got removed...
+//            if ($file->getEncryptKey() !== '') {
+//                // File is already encrypted, silently return
+//                $response = new Response(json_encode($return));
+//                $response->headers->set('Content-Type', 'application/json');
+//                return $response;
+//            }
 
             // --------------------
             // Determine user privileges
@@ -2299,8 +2275,7 @@ class ReportsController extends ODRCustomController
 
             // ----------------------------------------
             // If no obvious issues, then attempt to "replace" the file with what was already uploaded
-            // Keep the original user, and use beanstalk so the rest of the javascript works
-            $odr_upload_service->replaceExistingFile($file, $filepath, $file->getCreatedBy(), true);
+            $odr_file_service->replaceExistingFile($file, $filepath, $file->getCreatedBy());
 
         }
         catch (\Exception $e) {

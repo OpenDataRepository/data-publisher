@@ -1374,13 +1374,8 @@ class MassEditController extends ODRCustomController
                             $properties = ['publicDate' => new \DateTime('2200-01-01 00:00:00')];
                             $entity_modify_service->updateFileMeta($user, $file, $properties, true);    // don't flush immediately
 
-                            // Delete the decrypted version of the file, if it exists
-                            $file_upload_path = $this->getParameter('odr_web_directory').'/uploads/files/';
-                            $filename = 'File_'.$file->getId().'.'.$file->getExt();
-                            $absolute_path = realpath($file_upload_path).'/'.$filename;
-
-                            if ( file_exists($absolute_path) )
-                                unlink($absolute_path);
+                            // Ensure the symlink status matches the public status of the file
+                            $crypto_service->getFileDownloadPath($file);
 
                             $ret .= 'setting File '.$file->getId().' of datarecord '.$datarecord->getId().' datafield '.$datafield->getId().' to be non-public'."\n";
                             $files_changed[] = $file;
@@ -1390,9 +1385,8 @@ class MassEditController extends ODRCustomController
                             $properties = ['publicDate' => new \DateTime()];
                             $entity_modify_service->updateFileMeta($user, $file, $properties, true);    // don't flush immediately
 
-                            // Immediately decrypt the file...don't need to specify a
-                            //  filename because the file is guaranteed to be public
-                            $crypto_service->decryptFile($file->getId());
+                            // Ensure the symlink status matches the public status of the file
+                            $crypto_service->getFileDownloadPath($file);
 
                             $ret .= 'setting File '.$file->getId().' of datarecord '.$datarecord->getId().' datafield '.$datafield->getId().' to be public'."\n";
                             $files_changed[] = $file;
@@ -1463,13 +1457,11 @@ class MassEditController extends ODRCustomController
                             $properties = ['publicDate' => new \DateTime('2200-01-01 00:00:00')];
                             $entity_modify_service->updateImageMeta($user, $image, $properties, true);    // don't flush immediately
 
-                            // Delete the decrypted version of the file, if it exists
-                            $image_upload_path = $this->getParameter('odr_web_directory').'/uploads/images/';
-                            $filename = 'Image_'.$image->getId().'.'.$image->getExt();
-                            $absolute_path = realpath($image_upload_path).'/'.$filename;
-
-                            if ( file_exists($absolute_path) )
-                                unlink($absolute_path);
+                            // Ensure the symlink status matches the public status of the image...
+                            $crypto_service->getImageDownloadPath($image);
+                            // ...and the thumbnails match as well
+                            foreach ($image->getChildren() as $i)
+                                $crypto_service->getImageDownloadPath($i);
 
                             $ret .= 'setting Image '.$image->getId().' of datarecord '.$datarecord->getId().' datafield '.$datafield->getId().' to be non-public'."\n";
                             $images_changed[] = $image;
@@ -1479,9 +1471,11 @@ class MassEditController extends ODRCustomController
                             $properties = ['publicDate' => new \DateTime()];
                             $entity_modify_service->updateImageMeta($user, $image, $properties, true);    // don't flush immediately
 
-                            // Immediately decrypt the image...don't need to specify a
-                            //  filename because the image is guaranteed to be public
-                            $crypto_service->decryptImage($image->getId());
+                            // Ensure the symlink status matches the public status of the image...
+                            $crypto_service->getImageDownloadPath($image);
+                            // ...and ensure the thumbnails match as well
+                            foreach ($image->getChildren() as $i)
+                                $crypto_service->getImageDownloadPath($i);
 
                             $ret .= 'setting Image '.$image->getId().' of datarecord '.$datarecord->getId().' datafield '.$datafield->getId().' to be public'."\n";
                             $images_changed[] = $image;
