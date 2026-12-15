@@ -98,8 +98,7 @@ class ODREventSubscriber implements EventSubscriberInterface
 
             // Files/Images
             FileDeletedEvent::NAME => 'onFileDeleted',
-            FilePostEncryptEvent::NAME => 'onFilePostEncrypt',
-            FilePreEncryptEvent::NAME => 'onFilePreEncrypt',
+            FilePostUploadEvent::NAME => 'onFilePostUpload',
             FilePublicStatusChangedEvent::NAME => 'onFilePublicStatusChanged',
             // Other storage entities
             PostUpdateEvent::NAME => 'onPostUpdate',
@@ -1286,52 +1285,16 @@ class ODREventSubscriber implements EventSubscriberInterface
 
 
     /**
-     * Handles dispatched FilePostEncrypt events
-     *
-     * @param FilePostEncryptEvent $event
-     *
-     * @throws \Throwable
-     */
-    public function onFilePostEncrypt(FilePostEncryptEvent $event)
-    {
-        if ( $this->debug )
-            $this->logger->debug('ODREventSubscriber::onFilePostEncrypt()', $event->getErrorInfo());
-
-        try {
-            // Determine whether any render plugins should run something in response to this event
-            $datafield = $event->getDatafield();
-            $datatype = $datafield->getDataType();
-
-            $relevant_plugins = self::isEventRelevant($event::class, $datatype, $datafield);
-            if ( !empty($relevant_plugins) ) {
-                // If so, then load each plugin and call their required function
-                self::relayEvent($relevant_plugins, $event);
-            }
-
-            // Don't want to clear any cache entries here...the upload process also fires off the
-            //  datarecord/datafield modified events
-        }
-        catch (\Throwable $e) {
-            // Rethrowing the error is pretty much pointless...symfony's event dispatcher would
-            //  intercept it before it interfered with anything, and it also wouldn't reach ODR
-            $base_info = [self::class];
-            $event_info = $event->getErrorInfo();
-            $this->logger->error($e->getMessage(), array_merge($base_info, $event_info));
-        }
-    }
-
-
-    /**
      * Handles dispatched FilePreEncrypt events
      *
-     * @param FilePreEncryptEvent $event
+     * @param FilePostUploadEvent $event
      *
      * @throws \Throwable
      */
-    public function onFilePreEncrypt(FilePreEncryptEvent $event)
+    public function onFilePostUpload(FilePostUploadEvent $event)
     {
         if ( $this->debug )
-            $this->logger->debug('ODREventSubscriber::onFilePreEncrypt()', $event->getErrorInfo());
+            $this->logger->debug('ODREventSubscriber::onFilePostUpload()', $event->getErrorInfo());
 
         try {
             // Determine whether any render plugins should run something in response to this event
@@ -1346,12 +1309,12 @@ class ODREventSubscriber implements EventSubscriberInterface
                 self::relayEvent($relevant_plugins, $event);
             }
 
-            // In the off chance that the encryption job is not running or stalled, then deleting the
-            //  cached version of the datarecord is slightly better than not doing so...that way a
-            //  page reload will indicate that there's a file there
-            $this->cache_service->delete('cached_datarecord_'.$datarecord->getId());
+//            // In the off chance that the encryption job is not running or stalled, then deleting the
+//            //  cached version of the datarecord is slightly better than not doing so...that way a
+//            //  page reload will indicate that there's a file there
+//            $this->cache_service->delete('cached_datarecord_'.$datarecord->getId());
 
-            // ...the other two are probably better off not being deleted, though
+//            // ...the other two are probably better off not being deleted, though
 //            $this->cache_service->delete('cached_table_data_'.$datarecord->getId());
 //            $this->cache_service->delete('json_record_' . $datarecord->getUniqueId());
         }

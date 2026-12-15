@@ -2784,6 +2784,9 @@ class PluginsController extends ODRCustomController
                 if ($dt_id !== '')
                     $cache_service->delete('cached_datatype_'.$dt_id);
             }
+
+            // Now that the database has been modified, delete this cache entry as well
+            $this->cache_service->delete('event_relevance_list');
         }
         catch (\Exception $e) {
             if ( !is_null($conn) && $conn->isTransactionActive() )

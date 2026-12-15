@@ -1421,7 +1421,8 @@ function initPage() {
 
         ReloadEditChild(child_datatype_id, parent_datarecord_id);
     });
-
+#}
+{#
     $(".ODRDataField").unbind('click').click(function() {
         var id_data = $(this).attr('id').split(/_/);
         var dr_id = id_data[1];

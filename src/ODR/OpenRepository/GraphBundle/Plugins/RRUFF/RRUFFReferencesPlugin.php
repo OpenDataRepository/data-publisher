@@ -22,7 +22,8 @@ use ODR\AdminBundle\Entity\File;
 // Events
 use ODR\AdminBundle\Component\Event\DatafieldModifiedEvent;
 use ODR\AdminBundle\Component\Event\DatarecordCreatedEvent;
-use ODR\AdminBundle\Component\Event\FilePreEncryptEvent;
+use ODR\AdminBundle\Component\Event\DatarecordModifiedEvent;
+use ODR\AdminBundle\Component\Event\FilePostUploadEvent;
 use ODR\AdminBundle\Component\Event\MassEditTriggerEvent;
 use ODR\AdminBundle\Component\Event\PluginAttachEvent;
 use ODR\AdminBundle\Component\Event\PluginOptionsChangedEvent;
@@ -37,6 +38,7 @@ use ODR\AdminBundle\Component\Service\DatarecordInfoService;
 use ODR\AdminBundle\Component\Service\EntityCreationService;
 use ODR\AdminBundle\Component\Service\EntityMetaModifyService;
 use ODR\AdminBundle\Component\Service\LockService;
+use ODR\AdminBundle\Component\Service\ODRFileService;
 use ODR\AdminBundle\Component\Service\SortService;
 use ODR\AdminBundle\Component\Utility\ValidUtility;
 use ODR\OpenRepository\GraphBundle\Plugins\ODRReferencePlugins;
@@ -54,7 +56,6 @@ use Doctrine\ORM\EntityManager;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
-
 class RRUFFReferencesPlugin extends ODRReferencePlugins implements DatatypePluginInterface, MassEditTriggerEventInterface, SearchOverrideInterface, FileRenamerPluginInterface, DatafieldReloadOverrideInterface, TableResultsOverrideInterface
 {
 
@@ -68,6 +69,7 @@ class RRUFFReferencesPlugin extends ODRReferencePlugins implements DatatypePlugi
      * @param EntityCreationService $entity_create_service
      * @param EntityMetaModifyService $entity_modify_service
      * @param LockService $lock_service
+     * @param ODRFileService $odr_file_service
      * @param SearchQueryService $search_query_service
      * @param SortService $sort_service
      * @param EventDispatcherInterface $event_dispatcher
@@ -82,6 +84,7 @@ class RRUFFReferencesPlugin extends ODRReferencePlugins implements DatatypePlugi
         private readonly EntityCreationService $entity_create_service,
         private readonly EntityMetaModifyService $entity_modify_service,
         private readonly LockService $lock_service,
+        private readonly ODRFileService $odr_file_service,
         private readonly SearchQueryService $search_query_service,
         private readonly SortService $sort_service,
         private readonly EventDispatcherInterface $event_dispatcher,
@@ -142,12 +145,16 @@ class RRUFFReferencesPlugin extends ODRReferencePlugins implements DatatypePlugi
             // The datatype array shouldn't be wrapped with its ID number here...
             $initial_datatype_id = $datatype['id'];
 
-            // There *should* only be a single datarecord in $datarecords...
-            $datarecord = [];
-            foreach ($datarecords as $dr_id => $dr)
-                $datarecord = $dr;
-            $datarecord_id = $datarecord['id'];
-            $grandparent_datarecord_id = $datarecord['grandparent']['id'];
+            // There *should* be a single datarecord in $datarecords (unless it's MassEdit)...
+            $datarecord = $datarecord_id = $grandparent_datarecord_id = null;
+            if ( !empty($datarecords) ) {
+                foreach ($datarecords as $dr_id => $dr) {
+                    $datarecord = $dr;
+                    $datarecord_id = $datarecord['id'];
+                    $grandparent_datarecord_id = $datarecord['grandparent']['id'];
+                    break;
+                }
+            }
 
             // The theme array is stacked, so there should be only one entry to find here...
             $initial_theme_id = '';
@@ -902,13 +909,13 @@ class RRUFFReferencesPlugin extends ODRReferencePlugins implements DatatypePlugi
 
 
     /**
-     * Attempts to rename a file before it actually gets encrypted by the other parts of ODR.
+     * Attempts to rename a file after it gets fully uploaded by ODR.
      *
-     * @param FilePreEncryptEvent $event
+     * @param FilePostUploadEvent $event
      *
      * @throws \Exception
      */
-    public function onFilePreEncrypt(FilePreEncryptEvent $event)
+    public function onFilePostUpload(FilePostUploadEvent $event)
     {
         // Need these variables defined out here so that the catch block can use them in case
         //  of an error
@@ -922,6 +929,8 @@ class RRUFFReferencesPlugin extends ODRReferencePlugins implements DatatypePlugi
             $entity = $event->getFile();
             $drf = $entity->getDataRecordFields();
             $datafield = $drf->getDataField();
+            $datarecord = $drf->getDataRecord();
+            $user = $entity->getCreatedBy();
 
             $typeclass = $datafield->getFieldType()->getTypeClass();
 
@@ -929,49 +938,61 @@ class RRUFFReferencesPlugin extends ODRReferencePlugins implements DatatypePlugi
             $is_event_relevant = self::isEventRelevant($datafield);
             if ( $is_event_relevant ) {
                 // This file was uploaded to the correct field, so it now needs to be processed
-                $this->logger->debug('Want to rename '.$typeclass.' '.$entity->getId().' "'.$entity->getOriginalFileName().'"...', [self::class, 'onFilePreEncrypt()', $typeclass.' '.$entity->getId()]);
+                $this->logger->debug('Want to rename '.$typeclass.' '.$entity->getId().' "'.$entity->getOriginalFileName().'"...', [self::class, 'onFilePostUpload()', $typeclass.' '.$entity->getId()]);
 
                 // ----------------------------------------
-                // Since the file hasn't been encrypted yet, it's currently in something of an
-                //  odd state...getLocalFileName() doesn't return the entire path to the file, but
-                //  just the directory the file/image is in instead
-                $local_filepath = $entity->getLocalFileName().'/'.$entity->getOriginalFileName();
-
-                // In order to not wait some unknown amount of time for the file to finish
-                //  encrypting, it needs to be renamed before the encryption process...
+                // Determine what the new filename should be
                 $ret = self::getNewFilenames($drf);
                 if ( is_array($ret) ) {
                     // ...and after we find the correct name for the newly uploaded file...
                     if ( !isset($ret[$entity->getId()]) )
-                        throw new ODRException('onFilePreEncrypt() unable to find new filename for '.$typeclass.' '.$entity->getId(), 0x49ee1545);
+                        throw new ODRException('RRUFFReferencesPlugin::onFilePostUpload() unable to find new filename for '.$typeclass.' '.$entity->getId(), 0x49ee1545);
                     $data = $ret[$entity->getId()];
                     $new_filename = $data['new_filename'];
 
                     if ( strlen((string) $new_filename) <= 255 ) {
-                        $this->logger->debug('...renaming '.$typeclass.' '.$entity->getId().' to "'.$new_filename.'"...', [self::class, 'onFilePreEncrypt()', $typeclass.' '.$entity->getId()]);
+                        $this->logger->debug('...renaming '.$typeclass.' '.$entity->getId().' to "'.$new_filename.'"...', [self::class, 'onFilePostUpload()', $typeclass.' '.$entity->getId()]);
 
-                        // ...save the new filename in the database...
-                        $meta_entry = $entity->getFileMeta();
-                        $meta_entry->setOriginalFileName($new_filename);
-                        $this->em->persist($meta_entry);
+                        // ...save the new filename in the database
+                        $props = ['original_filename' => $new_filename];
+                        $this->entity_modify_service->updateFileMeta($user, $entity, $props);
 
-                        // ...and move the file on the server so its location matches the database
-                        rename($local_filepath, $entity->getLocalFileName().'/'.$new_filename);
+                        // This plugin never changes file extension, so don't need the extension stuff
+                        //  that is in the FileRenamerPlugin
 
-                        // In theory, the encryption process should continue on as if the user
-                        //  uploaded the file with the "correct" name in the first place
 
-                        // Now that the file/image is named correctly, flush the change
-                        $this->em->flush();
+                        // ----------------------------------------
+                        // The change from a "FilePreEncrypt" to a "FilePostUpload" event means this
+                        //  handler now has to dispatch events of its own
+                        try {
+                            $event = new DatafieldModifiedEvent($datafield, $user);
+                            $this->event_dispatcher->dispatch($event, DatafieldModifiedEvent::NAME);
+                        }
+                        catch (\Exception $e) {
+//                            if ( $this->container->getParameter('kernel.environment') === 'dev' )
+//                                throw $e;
+                        }
+
+                        try {
+                            // Do NOT mark the record as updated in the database after encryption
+                            //  finished...stuff was already marked as updated when the initial upload
+                            //  was completed
+                            $event = new DatarecordModifiedEvent($datarecord, $user, false);
+                            $this->event_dispatcher->dispatch($event, DatarecordModifiedEvent::NAME);
+                        }
+                        catch (\Exception $e) {
+//                            if ( $this->container->getParameter('kernel.environment') === 'dev' )
+//                                throw $e;
+                        }
                     }
                     else {
-                        $this->logger->debug('-- (ERROR) unable to save new filename "'.$new_filename.'" for '.$typeclass.' '.$entity->getId().' because it exceeds 255 characters', [self::class, 'onFilePreEncrypt()', $typeclass.' '.$entity->getId()]);
+                        $this->logger->debug('-- (ERROR) unable to save new filename "'.$new_filename.'" for '.$typeclass.' '.$entity->getId().' because it exceeds 255 characters', [self::class, 'onFilePostUpload()', $typeclass.' '.$entity->getId()]);
                     }
                 }
                 else {
                     // ...if getNewFilenames() returns null, then there's some unrecoverable problem
                     //  that prevents the file/image from being renamed
-                    $this->logger->debug('-- (ERROR) unable to rename '.$typeclass.' '.$entity->getId().'...', [self::class, 'onFilePreEncrypt()', $typeclass.' '.$entity->getId()]);
+                    $this->logger->debug('-- (ERROR) unable to rename '.$typeclass.' '.$entity->getId().'...', [self::class, 'onFilePostUpload()', $typeclass.' '.$entity->getId()]);
 
                     // Regardless of the reason why there's a problem, this plugin can't fix it
                     // As such, nothing should be done
@@ -981,7 +1002,7 @@ class RRUFFReferencesPlugin extends ODRReferencePlugins implements DatatypePlugi
         }
         catch (\Exception $e) {
             // Can't really display the error to the user yet, but can log it...
-            $this->logger->debug('-- (ERROR) '.$e->getMessage(), [self::class, 'onFilePreEncrypt()', $typeclass.' '.$entity->getId()]);
+            $this->logger->debug('-- (ERROR) '.$e->getMessage(), [self::class, 'onFilePostUpload()', $typeclass.' '.$entity->getId()]);
 
             // DO NOT want to rethrow the error here...if this subscriber "exits with error", then
             //  any additional subscribers won't run either
@@ -989,9 +1010,7 @@ class RRUFFReferencesPlugin extends ODRReferencePlugins implements DatatypePlugi
         finally {
             // Would prefer if these happened regardless of success/failure...
             if ( $is_event_relevant )
-                $this->logger->debug('finished rename attempt for '.$typeclass.' '.$entity->getId(), [self::class, 'onFilePreEncrypt()', $typeclass.' '.$entity->getId()]);
-
-            // Don't need to clear any caches here, since the file encryption should handle it
+                $this->logger->debug('finished rename attempt for '.$typeclass.' '.$entity->getId(), [self::class, 'onFilePostUpload()', $typeclass.' '.$entity->getId()]);
         }
     }
 
@@ -1043,7 +1062,7 @@ class RRUFFReferencesPlugin extends ODRReferencePlugins implements DatatypePlugi
 
 
                 // ----------------------------------------
-                // Like the FilePreEncrypt Event, need to figure out the relevant information to be
+                // Like the FilePostUpload Event, need to figure out the relevant information to be
                 //  able to rename the files...
                 $ret = self::getNewFilenames($drf);
                 if ( is_array($ret) ) {
@@ -1057,7 +1076,7 @@ class RRUFFReferencesPlugin extends ODRReferencePlugins implements DatatypePlugi
 
                             // ...save the new filename in the database...
                             $props = ['original_filename' => $new_filename];
-                            $this->entity_modify_service->updateFileMeta($user, $entity, $props, true);
+                            $this->entity_modify_service->updateFileMeta($user, $entity, $props, true);  // delay flush
                         }
                         else {
                             $this->logger->debug('-- (ERROR) unable to save new filename "'.$new_filename.'" for '.$typeclass.' '.$entity_id.' because it exceeds 255 characters', [self::class, 'onMassEditTrigger()', $typeclass.' '.$entity_id]);
@@ -1066,6 +1085,9 @@ class RRUFFReferencesPlugin extends ODRReferencePlugins implements DatatypePlugi
 
                     // Now that the files are named correctly, flush the changes
                     $this->em->flush();
+
+                    // This plugin never changes file extension, so don't need the other stuff
+                    //  that is in the FileRenamerPlugin
                 }
                 else {
                     // ...if getNewFilenames() returns null, then there's some unrecoverable problem

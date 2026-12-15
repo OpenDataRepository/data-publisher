@@ -7,19 +7,20 @@
  * (C) 2015 by Alex Pires (ajpires@email.arizona.edu)
  * Released under the GPLv2
  *
- * After ODR got changed to no longer encrypt files in Sept/Oct 2026, the previous FilePreEncrypt
- * and FilePostEncrypt events became meaningless.
+ * ODR originally encrypted all files/images after they were uploaded, but eventually this got removed.
+ * At that time, the earlier FilePreEncrypt and FilePostEncrypt events became meaningless.
  *
- * File uploading happens in several steps:
+ * File uploading now follows these steps:
  * 1) The 3rd party javascript library Flow.js POSTs chunks of files to the server
  * 2) ODRAdminBundle:FlowController receives these POSTs, and saves them in
  *      %odr_tmp_directory%/user_X/chunks/*
  * 3) Once all chunks are uploaded, ODRAdminBundle:FlowController recombines the chunks into a single
  *      file at %odr_tmp_directory%/user_X/chunks/completed/<original_filename>
- * 4) ODRAdminBundle:ODRUploadService then moves the file into %odr_tmp_directory%/crypto_dir/File_Y/enc.*
+ * 4) ODRAdminBundle:ODRUploadService then renames the file by its uuid, and proceeds to move it to:
+ *      %odr_tmp_directory%/crypto_dir/<1st letter of uuid/<2nd letter of uuid>/<3rd letter of uuid>/File|Image_<uuid>.<ext>
  *
- * Originally, crypto_dir had a directory of an encrypted version of each file, but nowadays it just
- * stores unencrypted files in a directory that isn't web-accessible.  If the file is public, then TODO
+ * If the file is public, then a symlink is created at:
+ *      %odr_web_directory%/%odr_files|images_directory%/<1st letter of uuid/<2nd letter of uuid>/<3rd letter of uuid>/File|Image_<uuid>.<ext>
  */
 
 namespace ODR\AdminBundle\Component\Event;
@@ -30,7 +31,6 @@ use ODR\AdminBundle\Entity\File;
 use ODR\AdminBundle\Entity\Image;
 // Symfony
 use Symfony\Component\EventDispatcher\Event;
-
 
 class FilePostUploadEvent extends \Symfony\Contracts\EventDispatcher\Event implements ODREventInterface
 {
@@ -48,6 +48,7 @@ class FilePostUploadEvent extends \Symfony\Contracts\EventDispatcher\Event imple
         private File|Image $file,
         private readonly DataFields $datafield
     ) {
+
     }
 
 

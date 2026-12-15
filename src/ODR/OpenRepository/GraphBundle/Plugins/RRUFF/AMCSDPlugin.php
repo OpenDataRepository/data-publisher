@@ -33,7 +33,7 @@ use ODR\AdminBundle\Component\Event\DatafieldModifiedEvent;
 use ODR\AdminBundle\Component\Event\DatarecordCreatedEvent;
 use ODR\AdminBundle\Component\Event\DatarecordModifiedEvent;
 use ODR\AdminBundle\Component\Event\FileDeletedEvent;
-use ODR\AdminBundle\Component\Event\FilePreEncryptEvent;
+use ODR\AdminBundle\Component\Event\FilePostUploadEvent;
 use ODR\AdminBundle\Component\Event\MassEditTriggerEvent;
 // Exceptions
 use ODR\AdminBundle\Exception\ODRException;
@@ -51,6 +51,7 @@ use ODR\AdminBundle\Component\Utility\ValidUtility;
 use ODR\OpenRepository\GraphBundle\Plugins\CrystallographyDef;
 use ODR\OpenRepository\GraphBundle\Plugins\DatatypePluginInterface;
 use ODR\OpenRepository\GraphBundle\Plugins\DatafieldDerivationInterface;
+use ODR\OpenRepository\GraphBundle\Plugins\DatafieldReloadOverrideInterface;
 use ODR\OpenRepository\GraphBundle\Plugins\MassEditTriggerEventInterface;
 use ODR\OpenRepository\GraphBundle\Plugins\TableResultsOverrideInterface;
 // Symfony
@@ -58,7 +59,7 @@ use Doctrine\ORM\EntityManager;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
-class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterface, MassEditTriggerEventInterface, TableResultsOverrideInterface
+class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterface, DatafieldReloadOverrideInterface, MassEditTriggerEventInterface, TableResultsOverrideInterface
 {
 
     /**
@@ -96,7 +97,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
 
 
     /**
-     * @inheritDoc
+     * {@inheritDoc}
      */
     public function canExecutePlugin($render_plugin_instance, $datatype, $rendering_options)
     {
@@ -123,7 +124,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
 
 
     /**
-     * @inheritDoc
+     * {@inheritDoc}
      */
     public function execute($datarecords, $datatype, $render_plugin_instance, $theme_array, $rendering_options, $parent_datarecord = [], $datatype_permissions = [], $datafield_permissions = [], $token_list = [])
     {
@@ -809,7 +810,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
      * "Point Group", and "Crystal System" fields...but this isn't necessarily guaranteed to work
      * because of the flexibility permitted in defining "Space Group" fields...
      *
-     * This is separate from {@link self::cifFileHasProblems()} because a problem here is more lkely
+     * This is separate from {@see self::cifFileHasProblems()} because a problem here is more lkely
      * to be ODR's fault than the fault of the AMC/CIF files.
      *
      * @param array $plugin_fields
@@ -894,11 +895,11 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
      * fields of a datatype using the AMCSD render plugin...if so, the file is read, and the values
      * from the file saved into other datafields required by the render plugin.
      *
-     * @param FilePreEncryptEvent $event
+     * @param FilePostUploadEvent $event
      *
      * @throws \Exception
      */
-    public function onFilePreEncrypt(FilePreEncryptEvent $event)
+    public function onFilePostUpload(FilePostUploadEvent $event)
     {
         $relevant_rpf_name = false;
         $local_filepath = null;
@@ -925,12 +926,9 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
             if ( $relevant_rpf_name ) {
                 // ----------------------------------------
                 // This file was uploaded to the correct field, so it now needs to be processed
-                $this->logger->debug('Attempting to read file '.$file->getId().' "'.$file->getOriginalFileName().'", uploaded to the "'.$relevant_rpf_name.'" field...', [self::class, 'onFilePreEncrypt()', 'File '.$file->getId()]);
+                $this->logger->debug('Attempting to read file '.$file->getId().' "'.$file->getOriginalFileName().'", uploaded to the "'.$relevant_rpf_name.'" field...', [self::class, 'onFilePostUpload()', 'File '.$file->getId()]);
 
-                // Since the file hasn't been encrypted yet, it's currently in something of an odd
-                //  spot as far as ODR files usually go...getLocalFileName() returns a directory
-                //  instead of a full path
-                $local_filepath = $file->getLocalFileName().'/'.$file->getOriginalFileName();
+                $local_filepath = $this->crypto_service->getFileDownloadPath($file, 'protected');
 
 
                 // ----------------------------------------
@@ -952,9 +950,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
                 }
 
                 // ----------------------------------------
-                // The provided file hasn't been encrypted yet, so it should be able to be read
-                //  directly
-
+                // What to do next depends on the type of file...
                 $file_values = [];
                 if ( $relevant_rpf_name === 'AMC File' ) {
                     // Ensure the AMC File has the correct AMCSD database code
@@ -1034,7 +1030,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
                             $value,
                             true    // Ensure the field's contents are completely replaced
                         );
-                        $this->logger->debug(' -- updating XYZData datafield '.$entity->getId().' ('.$rpf_name.') to have the value "'.$value.'"', [self::class, 'onFilePreEncrypt()', 'File '.$file->getId()]);
+                        $this->logger->debug(' -- updating XYZData datafield '.$entity->getId().' ('.$rpf_name.') to have the value "'.$value.'"', [self::class, 'onFilePostUpload()', 'File '.$file->getId()]);
                     }
                     else {
                         /** @var IntegerValue|DecimalValue|ShortVarchar|MediumVarchar|LongVarchar|LongText $entity */
@@ -1053,7 +1049,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
                             true,    // don't flush immediately
                             false    // don't fire PostUpdate event...nothing depends on these fields
                         );
-                        $this->logger->debug(' -- updating datafield '.$df_id.' ('.$rpf_name.') to have the value "'.$value.'"', [self::class, 'onFilePreEncrypt()', 'File '.$file->getId()]);
+                        $this->logger->debug(' -- updating datafield '.$df_id.' ('.$rpf_name.') to have the value "'.$value.'"', [self::class, 'onFilePostUpload()', 'File '.$file->getId()]);
 
                         // This method doesn't work on files, images, radio, tag, or xyzdata fields
                     }
@@ -1065,7 +1061,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
         }
         catch (\Exception $e) {
             // Can't really display the error to the user yet, but can log it...
-            $this->logger->debug('-- (ERROR) '.$e->getMessage(), [self::class, 'onFilePreEncrypt()', 'File '.$file->getId()]);
+            $this->logger->debug('-- (ERROR) '.$e->getMessage(), [self::class, 'onFilePostUpload()', 'File '.$file->getId()]);
 
             if ( $relevant_rpf_name ) {
                 // If an error was thrown, attempt to ensure the related AMCSD fields are blank
@@ -1078,7 +1074,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
         finally {
             // Would prefer if these happened regardless of success/failure...
             if ( $relevant_rpf_name ) {
-                $this->logger->debug('All changes saved from "'.$relevant_rpf_name.'"', [self::class, 'onFilePreEncrypt()', 'File '.$file->getId()]);
+                $this->logger->debug('All changes saved from "'.$relevant_rpf_name.'"', [self::class, 'onFilePostUpload()', 'File '.$file->getId()]);
                 self::clearCacheEntries($datarecord, $user, $storage_entities);
             }
         }
@@ -1086,9 +1082,9 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
 
 
     /**
-     * Determines whether the file that just got deleted belonged to the "AMC File" field of a
-     * datatype using the AMCSD render plugin...if so, the values in the fields that depend on the
-     * AMC file are cleared.
+     * Determines whether the file that just got deleted belonged to one of the file fields of a
+     * datatype using the AMCSD render plugin...if so, the values in the fields that depend on that
+     * file are cleared.
      *
      * @param FileDeletedEvent $event
      *
@@ -1369,14 +1365,13 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
 
 
     /**
-     * Deleting an Original CIF file is slightly tricky...the other three types of files are all
-     * created via the same process and will have effectively the same data, but the Original CIF
-     * is almost always from a different source.
+     * Deleting any of the AMCSD files is tricky...the other three types of files are all created
+     * via the same process and will have effectively the same data, but the Original CIF is almost
+     * always from a different source.
      *
-     * While this file is the "least authoritative" out of the four, it could still have values that
-     * the other three files don't have (particularly pressure/temperature), and therefore we kind
-     * of want to ensure any values that are are only from the Original CIF get cleared when the
-     * Original CIF gets deleted...
+     * All of the files have different values for which they are "authoritative", and there's
+     * something of a hierarchy of which file should get "preferred"...so when a file is deleted,
+     * everything gets all screwed up.
      *
      * @param array $rpf_mapping {@link self::getRenderPluginFieldsMapping()}
      * @param array $current_values {@link self::getCurrentValues()}
@@ -1419,13 +1414,8 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
         if ($file == null)
             throw new ODRNotFoundException('File');
 
-        // ...because it's not necessarily guaranteed to be public or decrypted
-        $filename = 'File_'.$file_id.'.'.$file->getExt();
-        if ( !$file->isPublic() )
-            $filename = md5($file->getOriginalChecksum().'_'.$file_id.'_0.'.$file->getExt());
-
-        // Ensure the file exists...
-        $local_filepath = $this->crypto_service->decryptFile($file_id, $filename);
+        // Get the path to the file...
+        $local_filepath = $this->crypto_service->getFileDownloadPath($file, 'protected');
         // ...so it can be read
         $other_file_contents = [];
         if ( $using_cif_file )
@@ -1435,18 +1425,14 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
         else if ( $using_dif_file )
             $other_file_contents = self::readDIFFile($local_filepath);
 
-        // If the file isn't public, then delete it off the server before returning the values
-        if ( !$file->isPublic() )
-            unlink($local_filepath);
-
         return $other_file_contents;
     }
 
 
     /**
-     * Determines whether the "AMC File" field of a datatype using the AMCSD render plugin just got
-     * processed by MassEdit...if so, the file is read again, and the values from the file saved
-     * into other datafields required by the render plugin.
+     * Determines whether any of AMCSD's file fields just got processed by MassEdit...if so, the file
+     * is read again, and the values from the file saved into other datafields required by the render
+     * plugin.
      *
      * @param MassEditTriggerEvent $event
      *
@@ -1558,9 +1544,9 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
                     }
 
                     // ----------------------------------------
-                    // The provided file may not exist on the server...
+                    // Get the path to the provided file...
                     $change_made = false;
-                    $local_filepath = $this->crypto_service->decryptFile($file->getId());
+                    $local_filepath = $this->crypto_service->getFileDownloadPath($file, 'protected');
 
                     $file_values = [];
                     if ( $relevant_rpf_name === 'AMC File' ) {
@@ -1620,13 +1606,8 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
                     if ( $change_made ) {
                         // If the file's contents got changed to include a database code, then
                         //  replace the existing file on the server
-                        $this->upload_service->replaceExistingFile($file, $local_filepath, $user);
+                        $this->odr_file_service->replaceExistingFile($file, $local_filepath, $user);
                     }
-
-                    // If the file got modified or is not public, then ensure its older version
-                    //  doesn't remain on the server
-                    if ( $change_made || !$file->isPublic() )
-                        unlink($local_filepath);
 
 
                     // ----------------------------------------
@@ -1879,9 +1860,9 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
      * Most of the values relevant to AMCSD can be found in multiple files, necessitating a
      * hierarchy of sorts to determine whether values from a file get saved or not
      *
-     * @param array &$file_values {@link self::readAMCFile()} {@link self::readEitherCIFFile()} {@link self::readDIFFile()}
-     * @param array $current_values {@link self::getCurrentValues()}
-     * @param array $rpf_mapping {@link self::getRenderPluginFieldsMapping()}
+     * @param array &$file_values {@see self::readAMCFile()} {@see self::readEitherCIFFile()} {@see self::readDIFFile()}
+     * @param array $current_values {@see self::getCurrentValues()}
+     * @param array $rpf_mapping {@see self::getRenderPluginFieldsMapping()}
      * @param string $relevant_rpf_name
      */
     private function filterFileValues(&$file_values, $current_values, $rpf_mapping, $relevant_rpf_name)
@@ -3346,7 +3327,62 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
 
 
     /**
-     * @inheritDoc
+     * {@inheritDoc}
+     */
+    public function getOverrideParameters($rendering_context, $render_plugin_instance, $datafield, $datarecord, $theme, $user, $is_datatype_admin)
+    {
+        // Only override when called from the 'display' or 'edit' contexts...though at the moment,
+        //  ODR only calls this via the 'edit' context
+        if ( $rendering_context !== 'edit' && $rendering_context !== 'display' )
+            return [];
+
+        // Sanity checks
+        if ( $render_plugin_instance->getRenderPlugin()->getPluginClassName() !== 'odr_plugins.rruff.amcsd' )
+            return [];
+        $datatype = $datafield->getDataType();
+        if ( $datatype->getId() !== $datarecord->getDataType()->getId() )
+            return [];
+        if ( $render_plugin_instance->getDataType()->getId() !== $datatype->getId() )
+            return [];
+
+
+        // Determine if this is a file datafield
+        $is_file_datafield = false;
+        $rpf_mapping = self::getRenderPluginFieldsMapping($datatype);
+        foreach ($rpf_mapping as $rpf_name => $df_id) {
+            switch ($rpf_name) {
+                case 'AMC File':
+                case 'CIF File':
+                case 'Original CIF File':
+                case 'DIF File':
+                    if ( $df_id === $datafield->getId() )
+                        $is_file_datafield = true;
+                    break;
+            }
+        }
+
+        // Only need to override the reload when it's for a file datafield while in edit mode
+        if ( $rendering_context === 'edit' && $is_file_datafield ) {
+
+            $is_top_level = true;
+            if ( $datatype->getId() !== $datatype->getGrandparent()->getId() )
+                $is_top_level = false;
+
+            return [
+                'token_list' => [],    // so ODRRenderService generates CSRF tokens
+                'template_name' => '@ODROpenRepositoryGraph/RRUFF/AMCSD/amcsd_file_datafield.html.twig',
+
+                'is_top_level' => $is_top_level,
+            ];
+        }
+
+        // Otherwise, don't want to override the default reloading for this field
+        return [];
+    }
+
+
+    /**
+     * {@inheritDoc}
      */
     public function getDerivationMap($render_plugin_instance)
     {
@@ -3435,7 +3471,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
 
 
     /**
-     * @inheritDoc
+     * {@inheritDoc}
      */
     public function getMassEditOverrideFields($render_plugin_instance)
     {
@@ -3469,7 +3505,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
 
 
     /**
-     * @inheritDoc
+     * {@inheritDoc}
      */
     public function getMassEditTriggerFields($render_plugin_instance)
     {
@@ -3503,7 +3539,7 @@ class AMCSDPlugin implements DatatypePluginInterface, DatafieldDerivationInterfa
 
 
     /**
-     * @inheritDoc
+     * {@inheritDoc}
      */
     public function getTableResultsOverrideValues($render_plugin_instance, $datarecord, $datafield = null)
     {

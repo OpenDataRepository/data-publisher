@@ -19,7 +19,7 @@
  *
  *
  * Unsurprisingly then, this plugin has to do many terrible things to ODR.  The plugin has to be able
- * to read and modify uploaded files prior to encryption (see FilePreEncryptEvent), and it also needs
+ * to read and modify uploaded files prior to encryption {@see FilePostUploadEvent), and it also needs
  * to be able to modify this header in the future {@see ODRFileService::replaceExistingFile()}.
  *
  * The contents of this header need to (at least partially) come from "relevant fields"...but these
@@ -61,7 +61,9 @@ use ODR\AdminBundle\Entity\Image;
 use ODR\AdminBundle\Entity\RenderPluginOptionsDef;
 use ODR\OpenRepository\UserBundle\Entity\User as ODRUser;
 // Events
-use ODR\AdminBundle\Component\Event\FilePreEncryptEvent;
+use ODR\AdminBundle\Component\Event\DatafieldModifiedEvent;
+use ODR\AdminBundle\Component\Event\DatarecordModifiedEvent;
+use ODR\AdminBundle\Component\Event\FilePostUploadEvent;
 use ODR\AdminBundle\Component\Event\MassEditTriggerEvent;
 // Exceptions
 use ODR\AdminBundle\Exception\ODRBadRequestException;
@@ -79,6 +81,7 @@ use ODR\OpenRepository\GraphBundle\Plugins\MassEditTriggerEventInterface;
 // Symfony
 use Doctrine\ORM\EntityManager;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, PluginSettingsDialogOverrideInterface, MassEditTriggerEventInterface
 {
@@ -87,6 +90,7 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
      * File Header Inserter Plugin constructor.
      *
      * @param EntityManager $em
+     * @param EventDispatcherInterface $event_dispatcher
      * @param CryptoService $crypto_service
      * @param DatabaseInfoService $database_info_service
      * @param DatarecordInfoService $datarecord_info_service
@@ -99,6 +103,7 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
      */
     public function __construct(
         private readonly EntityManager $em,
+        private readonly EventDispatcherInterface $event_dispatcher,
         private readonly CryptoService $crypto_service,
         private readonly DatabaseInfoService $database_info_service,
         private readonly DatarecordInfoService $datarecord_info_service,
@@ -322,7 +327,10 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
                         $newline_separator = "\n";
 
                     // The extensions probably should be converted into an array
-                    $allowed_extensions = explode(',', $allowed_extensions);
+                    $tmp = explode(',', $allowed_extensions);
+                    $allowed_extensions = [];
+                    foreach ($tmp as $ext)
+                        $allowed_extensions[] = trim($ext);
 
                     // The placeholder needs to be converted into a regex for later
                     $datafield_id_regex = '/'.preg_quote($placeholder).'(\d+)/';  // The placeholder, followed by at least one digit
@@ -841,8 +849,9 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
      *
      * This process consists of taking the datarecord that just had a file uploaded to it, then
      * finding its "ultimate ancestor" datarecord through a targeted database query...due to the
-     * rules enforced by self::getAvailableConfigurations(), once this "ultimate ancestor" record is
-     * loaded from the cache entries, it'll contain all the possible values the header could use.
+     * rules enforced by {@see self::getAvailableConfigurations()}, once this "ultimate ancestor"
+     * record is loaded from the cache entries, it'll contain all the possible values the header
+     * could use.
      *
      * The cached entry can then be iterated over with the rest of the config info to find the values
      * to use for the header...though if the plugin isn't configured correctly, or told to run on
@@ -850,7 +859,7 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
      * plugin has to attempt to compensate for this...
      *
      * @param DataRecordFields $original_drf
-     * @param array $config_info {@link self::getCurrentPluginConfig()}
+     * @param array $config_info {@see self::getCurrentPluginConfig()}
      * @return string
      */
     public function getFileHeader($original_drf, $config_info)
@@ -1364,7 +1373,7 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
      * Locates all descendant datatypes from the given unstacked datarecord array, starting from
      * the given $ancestor_dr_id
      *
-     * @param array $dr_array {@link DatarecordInfoService::getDatarecordArray()}  MUST be unstacked
+     * @param array $dr_array {@see DatarecordInfoService::getDatarecordArray()}  MUST be unstacked
      * @param int $ancestor_dr_id
      * @return array
      */
@@ -1403,7 +1412,7 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
     /**
      * In order to acquire the citation for a reference, we need to dig through a datarecord array...
      *
-     * @param array $dr_array {@link DatarecordInfoService::getDatarecordArray()} MUST be unstacked
+     * @param array $dr_array {@see DatarecordInfoService::getDatarecordArray()} MUST be unstacked
      * @param int $grandparent_dr_id
      * @param string $reference_prefix
      * @return array|null
@@ -1462,8 +1471,8 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
 
 
     /**
-     * Since there are at least three different places that can trigger rebuilds of the file header,
-     * it's better for the plugin to do as much work as possible.
+     * Since there are at least three different places that want to trigger rebuilds of the file
+     * header, it's better for the plugin to do as much work as possible even if it's inconvenient.
      *
      * @param DataRecordFields $drf Must not be null
      * @param ODRUser $user
@@ -1515,7 +1524,7 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
             // For each file uploaded to this field...
             foreach ($entities as $file) {
                 // ...ensure it exists in decrypted format so it can be read
-                $filepath = $this->crypto_service->decryptFile($file->getId());
+                $filepath = $this->crypto_service->getFileDownloadPath($file, 'protected');  // probably doesn't matter
 
                 // Read the file to get the current header if it has one
                 $existing_header = self::readExistingFile($filepath, $plugin_config);
@@ -1529,13 +1538,13 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
                     if ( !file_exists($this->odr_tmp_directory.'/'.$destination_folder) )
                         mkdir( $this->odr_tmp_directory.$destination_folder, 0777, true );
 
-                    $tmp_filepath = $this->odr_tmp_directory.'/'.$destination_folder.'/File_'.$file->getId().'.'.$file->getExt();
+                    $tmp_filepath = $this->odr_tmp_directory.'/'.$destination_folder.'/'.$file->getFilename();
                     rename($filepath, $tmp_filepath);
 
                     if ( $plugin_config['replace_existing_files'] === false ) {
-                        // Because changing the header means there's going to be a new file, there's
-                        //  no point replacing the header...the FilePreEncryptEvent is going to be
-                        //  fired regardless, so might as well let self::onFilePreEncrypt() handle it
+                        // Because the user always wants a new file, there's no point replacing the
+                        //  header...the FilePostUploadEvent is going to be fired regardless, so
+                        //  might as well let self::onFilePostUpload() handle it
 
                         // Do need to save two properties of the previous file prior to its deletion
                         $prev_public_date = $file->getPublicDate();
@@ -1546,22 +1555,23 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
                         // TODO - this fires off DatafieldModified and DatarecordModified events...are they superfluous?
 
                         // Need to refresh the Doctrine-cached version of this entity, otherwise other
-                        //  FilePreEncryptEvent handlers will only have references to the now-deleted
+                        //  FilePostUploadEvent handlers will only have references to the now-deleted
                         //  file
                         $this->em->refresh($drf);
 
                         // Have the upload service create a new file
-                        $this->upload_service->uploadNewFile($tmp_filepath, $user, $drf, null, $prev_public_date, $prev_quality, false);
-                        $this->logger->debug('...finished dealing with what used to be File '.$file->getId().'...', [self::class, 'executeOnFileDatafield()', 'drf '.$drf->getId()]);
+                        $this->odr_file_service->uploadNewFile($tmp_filepath, $user, $drf, null, $prev_public_date, $prev_quality);
+                        $this->logger->debug('...finished uploading a copy of what used to be File '.$file->getId().'...', [self::class, 'executeOnFileDatafield()', 'drf '.$drf->getId()]);
                     }
                     else {
-                        // Update the headers in the decrypted version of the file
+                        // Because the user wants to replace the existing file, update the headers
+                        //  in the newly copied version of the file
                         self::insertNewHeader($tmp_filepath, $new_header, $plugin_config);
                         $this->logger->debug('...replaced header for File '.$file->getId().'...', [self::class, 'executeOnFileDatafield()', 'drf '.$drf->getId()]);
 
                         // Have the upload service replace the existing file with the modified version
-                        $this->upload_service->replaceExistingFile($file, $tmp_filepath, $user);
-                        $this->logger->debug('...re-encrypted File '.$file->getId().'...', [self::class, 'executeOnFileDatafield()', 'drf '.$drf->getId()]);
+                        $this->odr_file_service->replaceExistingFile($file, $tmp_filepath, $user);
+                        $this->logger->debug('...replaced File '.$file->getId().'...', [self::class, 'executeOnFileDatafield()', 'drf '.$drf->getId()]);
 
                         // replaceExistingFile() will end up triggering the required events
                     }
@@ -1569,14 +1579,6 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
                 else {
                     $this->logger->debug('...existing header already matches desired header for File '.$file->getId().'...', [self::class, 'executeOnFileDatafield()', 'drf '.$drf->getId()]);
                 }
-
-                // If there's no difference between the headers, then delete the decrypted version of
-                //  the file if it was originally non-public
-                if ( !$file->isPublic() && file_exists($filepath) )
-                    unlink($filepath);
-
-                // If there was a difference between the headers, then the previous decrypted version
-                //  of the file no longer exists as a result of rename()
             }
 
             return $change_made;
@@ -1585,8 +1587,8 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
             $this->logger->debug('-- (ERROR) '.$e->getMessage(), [self::class, 'executeOnFileDatafield()', 'drf '.$drf->getId()]);
 
             if ( $notify_user ) {
-                // Since this isn't a background job or an event, however, the suspected reason
-                //  for the problem can get displayed to the user
+                // Since this isn't a background job or an event, then the suspected reason for the
+                //  problem can get displayed to the user
                 throw $e;
             }
             else {
@@ -1599,10 +1601,10 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
 
 
     /**
-     * Reads an already decrypted file in an attempt to extract a header from it.
+     * Reads a file in an attempt to extract a header from it.
      *
      * @param string $filepath
-     * @param array $plugin_config @see self::getCurrentPluginConfig()
+     * @param array $plugin_config {@see self::getCurrentPluginConfig()}
      * @throws \Exception
      *
      * @return string
@@ -1641,8 +1643,6 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
 
     /**
      * Replaces whatever header exists in $tmp_filepath with $new_header.
-     *
-     * TODO - ...should this entire plugin be overhauled to dynamically intercept download requests and splice a header into the request?
      *
      * @param string $tmp_filepath
      * @param string $new_header
@@ -1737,14 +1737,13 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
 
 
     /**
-     * Attempts to insert/verify a header for a file before it actually gets encrypted by the other
-     * parts of ODR.
+     * Attempts to insert a header into a file after it gets fully uploaded by ODR.
      *
-     * @param FilePreEncryptEvent $event
+     * @param FilePostUploadEvent $event
      *
      * @throws \Exception
      */
-    public function onFilePreEncrypt(FilePreEncryptEvent $event)
+    public function onFilePostUpload(FilePostUploadEvent $event)
     {
         // Need these variables defined out here so that the catch block can use them in case
         //  of an error
@@ -1767,17 +1766,13 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
             $is_event_relevant = self::isEventRelevant($datafield);
             if ( $is_event_relevant ) {
                 // This file was uploaded to the correct field, so it now needs to be processed
-                $this->logger->debug('Received request to update headers for a newly uploaded file in datafield '.$datafield->getId().' datarecord '.$datarecord->getId(), [self::class, 'onFilePreEncrypt()', 'drf '.$drf->getId()]);
+                $this->logger->debug('Received request to update headers for a newly uploaded file in datafield '.$datafield->getId().' datarecord '.$datarecord->getId(), [self::class, 'onFilePostUpload()', 'drf '.$drf->getId()]);
 
 
                 // ----------------------------------------
-                // Can't just use self::executeOnFileDatafield() here...not only is the file
-                //  unencrypted, we don't want to potentially execute on other files in this field
-
-                // Since the file hasn't been encrypted yet, it's currently in something of an
-                //  odd state...getLocalFileName() doesn't return the entire path to the file, but
-                //  just the directory the file/image is in instead
-                $local_filepath = $entity->getLocalFileName().'/'.$entity->getOriginalFileName();
+                // Can't just use self::executeOnFileDatafield() here...we don't want to execute on
+                //  other files currently in this field
+                $local_filepath = $this->crypto_service->getFileDownloadPath($entity, 'protected');
 
                 // Going to need the plugin config for later
                 $plugin_config = self::getCurrentPluginConfig($drf->getDataField());
@@ -1793,24 +1788,46 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
                 if ( $new_header !== $existing_header ) {
                     // ...then rewrite it to have the new header
                     self::insertNewHeader($local_filepath, $new_header, $plugin_config);
-                    $this->logger->debug('...replaced header for File '.$entity->getId().'...', [self::class, 'onFilePreEncrypt()', 'drf' .$drf->getId()]);
+                    $this->logger->debug('...replaced header for File '.$entity->getId().'...', [self::class, 'onFilePostUpload()', 'drf' .$drf->getId()]);
 
-                    // Inserting a header almost certainly changed the filesize...need to update that
-                    //  value in the database so that encryption and future decryption attempts aren't
-                    //  trying to do math with an incorrect filesize
+                    // Inserting a header almost certainly changed the filesize
                     clearstatcache(true, $local_filepath);
                     $entity->setFilesize( filesize($local_filepath) );
                     $this->em->persist($entity);
                     $this->em->flush($entity);
+
+                    // ----------------------------------------
+                    // The change from a "FilePreEncrypt" to a "FilePostUpload" event means this
+                    //  handler now has to dispatch events of its own
+                    try {
+                        $event = new DatafieldModifiedEvent($datafield, $user);
+                        $this->event_dispatcher->dispatch($event, DatafieldModifiedEvent::NAME);
+                    }
+                    catch (\Exception $e) {
+//                        if ( $this->container->getParameter('kernel.environment') === 'dev' )
+//                            throw $e;
+                    }
+
+                    try {
+                        // Do NOT mark the record as updated in the database after encryption
+                        //  finished...stuff was already marked as updated when the initial upload
+                        //  was completed
+                        $event = new DatarecordModifiedEvent($datarecord, $user, false);
+                        $this->event_dispatcher->dispatch($event, DatarecordModifiedEvent::NAME);
+                    }
+                    catch (\Exception $e) {
+//                        if ( $this->container->getParameter('kernel.environment') === 'dev' )
+//                            throw $e;
+                    }
                 }
                 else {
-                    $this->logger->debug('...existing header already matches desired header for File '.$entity->getId().'...', [self::class, 'onFilePreEncrypt()', 'drf '.$drf->getId()]);
+                    $this->logger->debug('...existing header already matches desired header for File '.$entity->getId().'...', [self::class, 'onFilePostUpload()', 'drf '.$drf->getId()]);
                 }
             }
         }
         catch (\Exception $e) {
             // Can't really display the error to the user yet, but can log it...
-            $this->logger->debug('-- (ERROR) '.$e->getMessage(), [self::class, 'onFilePreEncrypt()', $typeclass.' '.$entity->getId(), 'drf '.$drf->getId()]);
+            $this->logger->debug('-- (ERROR) '.$e->getMessage(), [self::class, 'onFilePostUpload()', $typeclass.' '.$entity->getId(), 'drf '.$drf->getId()]);
 
             // DO NOT want to rethrow the error here...if this subscriber "exits with error", then
             //  any additional subscribers won't run either
@@ -1818,10 +1835,7 @@ class FileHeaderInserterPlugin implements DatafieldHeaderPluginInterface, Plugin
         finally {
             // Would prefer if these happened regardless of success/failure...
             if ( $is_event_relevant )
-                $this->logger->debug('finished header insertion attempt for File '.$entity->getId(), [self::class, 'onFilePreEncrypt()', 'drf '.$drf->getId()]);
-
-            // Don't need to clear any caches or fire any events here, since the file encryption
-            //  should handle it
+                $this->logger->debug('finished header insertion attempt for File '.$entity->getId(), [self::class, 'onFilePostUpload()', 'drf '.$drf->getId()]);
         }
     }
 

@@ -1173,6 +1173,10 @@ class EntityMetaModifyService
      * Compares the given properties array against the given File's meta entry, and either updates
      * the existing FileMeta entry or clones a new one if needed.
      *
+     * NOTE: do not attempt to change file extension in here.  Both the filename and symlink have
+     * to be updated upon file extension change, and if an exception gets thrown somewhere then the
+     * database will get rolled back...causing the file to become inaccessible.
+     *
      * @param ODRUser $user
      * @param File $file
      * @param array $properties
@@ -1553,6 +1557,10 @@ class EntityMetaModifyService
      *
      * Resized Images (i.e. thumbnails) do not have their own meta entry, but use their parent's
      * meta entry instead.
+     *
+     * NOTE: do not attempt to change file extension in here.  Both the filename and symlink have
+     * to be updated upon file extension change, and if an exception gets thrown somewhere then the
+     * database will get rolled back...causing the file to become inaccessible.
      *
      * @param ODRUser $user
      * @param Image $image

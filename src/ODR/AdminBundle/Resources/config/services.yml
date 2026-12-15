@@ -542,7 +542,9 @@ services:
 
     ODR\OpenRepository\GraphBundle\Controller\FileRenamerController:
         public: true
-        arguments: *odr_base_args
+        arguments:
+            <<: *odr_base_args
+            $odr_file_service: '@odr.file_service'
         calls:
             - [setContainer, ['@odr.controller_locator']]
         tags: ['controller.service_arguments']
@@ -758,10 +760,8 @@ services:
         public: true
         class: ODR\AdminBundle\Component\Service\CryptoService
         arguments:
-            $env: "%kernel.environment%"
             $em: "@doctrine.orm.entity_manager"
             $lock_service: "@odr.lock_service"
-            $event_dispatcher: "@event_dispatcher"
             $crypto_adapter: "@odr.crypto_adapter"
             $odr_crypto_dir: "%odr.crypto.temp_folder%"
             $odr_web_dir: "%odr_web_directory%"

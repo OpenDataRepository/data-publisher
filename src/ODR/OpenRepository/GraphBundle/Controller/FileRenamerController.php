@@ -8,7 +8,7 @@
  * Released under the GPLv2
  *
  * All of the details and explanations of this (filthy, honestly) FileRenamer plugin can be read at
- * /src/ODR/OpenRepository/GraphBundle/Plugins/Base/FileRenamerPlugin.php
+ * {@see FileRenamerPlugin}
  *
  * In there, there's a mention that users need to be able to force a rebuild of the filenames from
  * Edit mode...this controller is what allows that to happen.
@@ -37,6 +37,7 @@ use ODR\AdminBundle\Exception\ODRNotFoundException;
 use ODR\AdminBundle\Component\Service\DatabaseInfoService;
 use ODR\AdminBundle\Component\Service\DatarecordInfoService;
 use ODR\AdminBundle\Component\Service\EntityMetaModifyService;
+use ODR\AdminBundle\Component\Service\ODRFileService;
 use ODR\AdminBundle\Component\Service\PermissionsManagementService;
 use ODR\OpenRepository\GraphBundle\Plugins\FileRenamerPluginInterface;
 // Symfony
@@ -46,9 +47,11 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
-
 class FileRenamerController extends ODRCustomController
 {
+
+    /** @var EntityMetaModifyService $entity_modify_service */
+    private EntityMetaModifyService $entity_modify_service;
 
     public function __construct(
         $clone_theme_service,
@@ -63,8 +66,11 @@ class FileRenamerController extends ODRCustomController
         $theme_info_service,
         $search_service,
         $search_key_service,
+        private readonly ODRFileService $odr_file_service
     ) {
         parent::__construct($clone_theme_service, $database_info_service, $datarecord_info_service, $datatree_info_service, $entity_meta_modify_service, $render_service, $tab_helper_service, $permissions_management_service, $table_theme_helper_service, $theme_info_service, $search_service, $search_key_service);
+
+        $this->entity_modify_service = $entity_meta_modify_service;
     }
 
     /**
@@ -91,8 +97,6 @@ class FileRenamerController extends ODRCustomController
             $database_info_service = $this->database_info_service;
             /** @var DatarecordInfoService $datarecord_info_service */
             $datarecord_info_service = $this->datarecord_info_service;
-            /** @var EntityMetaModifyService $entity_modify_service */
-            $entity_modify_service = $this->entity_meta_modify_service;
             /** @var PermissionsManagementService $permissions_service */
             $permissions_service = $this->permissions_management_service;
             /** @var LoggerInterface $logger */
@@ -187,7 +191,7 @@ class FileRenamerController extends ODRCustomController
             // ----------------------------------------
             $updated_datafield_list = $updated_datarecord_list = [];
             foreach ($drf_list as $drf_id => $drf) {
-                $changes_made = self::renameFilesInDatafield($em, $entity_modify_service, $logger, $user, $drf, $plugin_service, 'odr_plugins.base.file_renamer');
+                $changes_made = self::renameFilesInDatafield($em, $logger, $user, $drf, $plugin_service, 'odr_plugins.base.file_renamer');
                 // If any of the files in this drf entry were renamed...
                 if ( $changes_made ) {
                     // ...then they need to have events fired once we're done here
@@ -202,7 +206,6 @@ class FileRenamerController extends ODRCustomController
             // Only fire events if something changed
             if ( !empty($updated_datafield_list) || !empty($updated_datarecord_list) ) {
                 // Now that the files/images are named correctly, flush the changes
-                $em->flush();
                 $return['d']['changes_made'] = true;
 
                 // Need to fire off one of these events for each datafield that got updated...
@@ -341,7 +344,7 @@ class FileRenamerController extends ODRCustomController
                 }
             }
 
-            if ( is_null($plugin_classname) && isset($dt['dataFields']) && isset($dt['dataFields'][$datafield->getId()]) ) {
+            if ( is_null($plugin_classname) && isset($dt['dataFields'][$datafield->getId()]) ) {
                 $df = $dt['dataFields'][$datafield->getId()];
                 if ( isset($df['renderPluginInstances']) ) {
                     foreach ($df['renderPluginInstances'] as $rpi_id => $rpi) {
@@ -370,13 +373,10 @@ class FileRenamerController extends ODRCustomController
                 $plugin_service = $service_container->get($plugin_classname);
 
                 // Update the filenames in this drf
-                $changes_made = self::renameFilesInDatafield($em, $entity_modify_service, $logger, $user, $drf, $plugin_service, $plugin_classname);
+                $changes_made = self::renameFilesInDatafield($em, $logger, $user, $drf, $plugin_service, $plugin_classname);
 
                 // Only fire events if something changed
                 if ( $changes_made ) {
-                    // Now that the files/images are named correctly, flush the changes
-                    $em->flush();
-
                     // Fire off an event notifying that the modification of the datafield is done
                     try {
                         $event = new DatafieldModifiedEvent($datafield, $user);
@@ -421,7 +421,6 @@ class FileRenamerController extends ODRCustomController
      * Things are easier if each field checks/renames its files individually...
      *
      * @param \Doctrine\ORM\EntityManager $em
-     * @param EntityMetaModifyService $entity_modify_service
      * @param LoggerInterface $logger
      * @param ODRUser $user
      * @param DataRecordFields $drf
@@ -430,7 +429,7 @@ class FileRenamerController extends ODRCustomController
      * @throws \Exception
      * @return boolean true if any filename in this field was changed, false otherwise
      */
-    private function renameFilesInDatafield($em, $entity_modify_service, $logger, $user, $drf, $plugin_service, $plugin_classname)
+    private function renameFilesInDatafield($em, $logger, $user, $drf, $plugin_service, $plugin_classname)
     {
         // Technically can do this without a try/catch block, but no real reason not to use one
         $datarecord = $drf->getDataRecord();
@@ -443,6 +442,7 @@ class FileRenamerController extends ODRCustomController
             // Determine the new names for each of the files/images uploaded to this drf
             $ret = $plugin_service->getNewFilenames($drf);
             $logger->debug('Want to rename the '.$typeclass.'s in datafield '.$datafield->getId().' datarecord '.$datarecord->getId().'...', [self::class, 'rebuildAction()', 'drf '.$drf->getId(), $plugin_classname]);
+            $extension_changes = [];
 
             if ( is_array($ret) ) {
                 foreach ($ret as $entity_id => $data) {
@@ -459,21 +459,27 @@ class FileRenamerController extends ODRCustomController
                             $changes_made = true;
                             $logger->debug('-- renaming '.$typeclass.' '.$entity->getId().' from "'.$entity->getOriginalFileName().'" to "'.$new_filename.'"', [self::class, 'renameFilesInDatafield()', $plugin_classname]);
 
+                            // If the plugin is enforcing a particular file extension...
+                            if ( isset($data['new_ext']) ) {
+                                // ...then need to update both values involving the extension inside
+                                //  the File entity
+                                $old_ext = $entity->getExt();
+                                $new_ext = $data['new_ext'];
+                                $extension_changes[] = ['old' => $old_ext, 'new' => $new_ext, 'entity' => $entity];
+                                $entity->setExt($new_ext);
+
+                                $new_localfilename = str_replace('.'.$old_ext, '.'.$new_ext, $entity->getLocalFileName());
+                                $entity->setLocalFileName($new_localfilename);
+
+                                $em->persist($entity);
+                            }
+
                             // Save the new filename in the database
                             $props = ['original_filename' => $new_filename];
                             if ($typeclass === 'File')
-                                $entity_modify_service->updateFileMeta($user, $entity, $props, true);
+                                $this->entity_modify_service->updateFileMeta($user, $entity, $props, true);  // delay flush
                             else
-                                $entity_modify_service->updateImageMeta($user, $entity, $props, true);
-
-                            // If the plugin is enforcing a particular file extension
-                            if ( isset($data['new_ext']) ) {
-                                // ...then need to also set a value in the File/Image entity itself
-                                $new_ext = $data['new_ext'];
-
-                                $entity->setExt($new_ext);
-                                $em->persist($entity);
-                            }
+                                $this->entity_modify_service->updateImageMeta($user, $entity, $props, true);
                         }
                         else {
                             $logger->debug('-- (ERROR) unable to save new filename "'.$new_filename.'" for '.$typeclass.' '.$entity_id.' because it exceeds 255 characters', [self::class, 'renameFilesInDatafield()', $plugin_classname]);
@@ -481,6 +487,27 @@ class FileRenamerController extends ODRCustomController
                     }
                     else {
                         $logger->debug('...no need to rename '.$typeclass.' '.$entity_id.' in datafield '.$datafield->getId().' datarecord '.$datarecord->getId(), [self::class, 'renameFilesInDatafield()', $plugin_classname]);
+                    }
+                }
+
+                if ( $changes_made ) {
+                    // Now that the files/images are named correctly, flush the changes
+                    $em->flush();
+
+                    // Have to trigger any file extension change after the flush...if this took place
+                    //  before the flush, and an exception happened, then the database would get
+                    //  rolled back...but the extension change in the filesystem would remain, and
+                    //  the file would no longer be accessible from inside ODR
+                    foreach ($extension_changes as $change) {
+                        $old_ext = $change['old'];
+                        $new_ext = $change['new'];
+                        $entity = $change['entity'];
+
+                        if ( $old_ext !== $new_ext ) {
+                            // ...the file stored in the non-web-accessible space (and possibly
+                            //  the symlink) need to be renamed
+                            $this->odr_file_service->changeExistingFileExtension($entity, $old_ext, $new_ext);
+                        }
                     }
                 }
             }

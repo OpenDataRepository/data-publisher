@@ -95,6 +95,65 @@ class ODRFileService
 
 
     /**
+     * If a file needs to have its extension changed, then that also requires renaming the file in
+     * the non-web-accessible space...and also updating the symlink if the file is public.
+     *
+     * This looks simple enough on the surface, but it's actually somewhat dangerous...the filesystem
+     * changes can't be made atomic with the database update, so if an exception gets thrown at the
+     * wrong time then the uploaded file becomes completely inaccessible from inside ODR.
+     *
+     * @param File $file
+     * @param string $old_ext
+     * @param string $new_ext
+     * @return void
+     */
+    public function changeExistingFileExtension($file, $old_ext, $new_ext)
+    {
+        // Refuse to operate on an Image, or when there's no difference in extensions
+        if ( $old_ext === $new_ext || $file instanceof Image )
+            return;
+
+        // At this point, the database entry for the file probably has $new_ext while the filesystem
+        //  should still have $old_ext...but can't necessarily guarantee that
+        $local_filename = $file->getLocalFileName();
+        $local_filename = substr($local_filename, 0, strrpos($local_filename, '.'));
+
+        $old_filename = $local_filename.'.'.$old_ext;
+        $new_filename = $local_filename.'.'.$new_ext;
+
+        $old_protected_filepath = $this->odr_crypto_dir.'/'.$old_filename;
+        $new_protected_filepath = $this->odr_crypto_dir.'/'.$new_filename;
+        if ( !file_exists($old_protected_filepath) ) {
+            if ( !file_exists($new_protected_filepath) )
+                throw new ODRNotFoundException('The file at "'.$old_protected_filepath.'" does not exist on the server', true, 0x86b00b5e);
+            // Otherwise, the file already has $new_ext...don't have to do anything here
+        }
+        else {
+            if ( !file_exists($new_protected_filepath) ) {
+                // Perform the change
+                rename($old_protected_filepath, $new_protected_filepath);
+            }
+            else {
+                // Apparently there's a file on the server with the old extension, and another file
+                //  with the new extension???
+                unlink($old_protected_filepath);
+            }
+        }
+
+        if ( $file->isPublic() ) {
+            // If the file is public, then have to also manage the same symlink in the web-accessible
+            //  directory
+            $old_accessible_filepath = $this->odr_web_dir.$this->odr_files_directory.'/'.$old_filename;
+            $new_accessible_filepath = $this->odr_web_dir.$this->odr_files_directory.'/'.$new_filename;
+            if ( file_exists($old_accessible_filepath) || is_link($old_accessible_filepath) )
+                unlink($old_accessible_filepath);
+            if ( !file_exists($new_accessible_filepath) )
+                symlink($new_protected_filepath, $new_accessible_filepath);
+        }
+    }
+
+
+    /**
      * Given a path to a file that exists on the server, and some information about where its info
      * is supposed to be stored in the database...this function creates the required supporting ODR
      * entities and moves it into the correct location in the non-web-accessible space.

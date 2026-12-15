@@ -14,13 +14,13 @@
  * The problem with this is that getting these various pieces of data only really works when you have
  * a database with a known/pre-defined structure...and unfortunately, *THE PRIMARY DESIGN PRINCIPLE*
  * of ODR is that users need to be able to change the structure of their database, and it needs to
- * try to keep working even if they change stuff on a whim.
+ * try to keep working even when they change stuff on a whim.
  *
  *
- * Unsurprisingly then, this plugin has to do many terrible things to ODR.  It can't change the
- * filename after the file is encrypted because of async problems (see FilePreEncryptEvent), so it
- * has to instead rename the file on the server before the encryption process gets to it...making the
- * encryption process think the file was originally uploaded with the desired name.
+ * Unsurprisingly then, this plugin has to absolutely struggle to do its job.  It has to hook into
+ * the {@see FilePostUploadEvent} and the {@see MassEditTriggerEvent} events to be able to change
+ * filenames...the former happens after ODR thinks its already done with the file/image, and the
+ * latter takes place during a mess of other stuff that's happening.
  *
  * Because the database structure can change on a whim, there's no reliable method for the file/image
  * field in question to "depend on" the fields this plugin is configured to use...and therefore it's
@@ -29,19 +29,20 @@
  *
  * On top of this, the "relevant fields" can come from a linked database, so any config made for this
  * plugin has a very real chance of getting invalidated due to changes made by a user that doesn't
- * even have permissions to touch the plugin's config in the first place.  There is no solution for
- * this problem that won't violate the autonomy of one of the relevant datatype admin.  Additionally,
+ * even have permissions to touch this plugin's config in the first place.  There is no solution for
+ * this problem that won't violate the autonomy of one of the relevant datatype admins.  Additionally,
  * this means that the plugin violates one of the other primary design principles of ODR...which is
  * that each database can be handled as its own self-contained unit.
  *
  * Finally, automatically checking whether the filename is out of sync is incredibly expensive,
  * and ODR is already slow enough.  As such, there's no way to notify the user when a filename is
- * "out of date".  The next easiest method involves hijacking the Edit and MassEdit controllers so
- * the user at least has the option of manually triggering a rename...and it still requires additional
- * events and controllers to work correctly.
+ * "out of date".  The Edit and MassEdit controllers have to be hijacked so the user at least has
+ * the option of manually triggering a rename...and it still requires additional event dispatches and
+ * controllers to work correctly.
  *
  *
- * Given how many of ODR's design principles this plugin violates, I'm surprised it works at all.
+ * Given how many design principles this plugin violates...both of ODR and generic programming...I'm
+ * somewhat surprised it works at all.
  */
 
 namespace ODR\OpenRepository\GraphBundle\Plugins\Base;
@@ -58,7 +59,9 @@ use ODR\AdminBundle\Entity\RenderPluginInstance;
 use ODR\AdminBundle\Entity\RenderPluginOptionsDef;
 use ODR\OpenRepository\UserBundle\Entity\User as ODRUser;
 // Events
-use ODR\AdminBundle\Component\Event\FilePreEncryptEvent;
+use ODR\AdminBundle\Component\Event\DatafieldModifiedEvent;
+use ODR\AdminBundle\Component\Event\DatarecordModifiedEvent;
+use ODR\AdminBundle\Component\Event\FilePostUploadEvent;
 use ODR\AdminBundle\Component\Event\MassEditTriggerEvent;
 // Exceptions
 use ODR\AdminBundle\Exception\ODRBadRequestException;
@@ -68,6 +71,7 @@ use ODR\AdminBundle\Component\Service\DatabaseInfoService;
 use ODR\AdminBundle\Component\Service\DatarecordInfoService;
 use ODR\AdminBundle\Component\Service\DatatreeInfoService;
 use ODR\AdminBundle\Component\Service\EntityMetaModifyService;
+use ODR\AdminBundle\Component\Service\ODRFileService;
 use ODR\AdminBundle\Component\Utility\ValidUtility;
 use ODR\OpenRepository\GraphBundle\Plugins\DatafieldHeaderPluginInterface;
 use ODR\OpenRepository\GraphBundle\Plugins\FileRenamerPluginInterface;
@@ -76,6 +80,7 @@ use ODR\OpenRepository\GraphBundle\Plugins\MassEditTriggerEventInterface;
 // Symfony
 use Doctrine\ORM\EntityManager;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 class FileRenamerPlugin implements DatafieldHeaderPluginInterface, PluginSettingsDialogOverrideInterface, MassEditTriggerEventInterface, FileRenamerPluginInterface
 {
@@ -84,19 +89,23 @@ class FileRenamerPlugin implements DatafieldHeaderPluginInterface, PluginSetting
      * FileRenamer Plugin constructor.
      *
      * @param EntityManager $em
+     * @param EventDispatcherInterface $event_dispatcher
      * @param DatabaseInfoService $database_info_service
      * @param DatarecordInfoService $datarecord_info_service
      * @param DatatreeInfoService $datatree_info_service
      * @param EntityMetaModifyService $entity_modify_service
+     * @param ODRFileService $odr_file_service
      * @param \Twig\Environment $templating
      * @param LoggerInterface $logger
      */
     public function __construct(
         private readonly EntityManager $em,
+        private readonly EventDispatcherInterface $event_dispatcher,
         private readonly DatabaseInfoService $database_info_service,
         private readonly DatarecordInfoService $datarecord_info_service,
         private readonly DatatreeInfoService $datatree_info_service,
         private readonly EntityMetaModifyService $entity_modify_service,
+        private readonly ODRFileService $odr_file_service,
         private readonly \Twig\Environment $templating,
         private readonly LoggerInterface $logger
     ) {
@@ -174,11 +183,11 @@ class FileRenamerPlugin implements DatafieldHeaderPluginInterface, PluginSetting
      * Returns whether the given datafield is using the FileRenamer plugin.
      *
      * @param DataFields $datafield
-     * @param bool $is_pre_encrypt_event
+     * @param bool $is_post_upload_event
      *
      * @return bool
      */
-    private function isEventRelevant($datafield, $is_pre_encrypt_event)
+    private function isEventRelevant($datafield, $is_post_upload_event)
     {
         // Going to use the cached datatype array to locate the correct datafield...
         $datatype = $datafield->getDataType();
@@ -195,9 +204,9 @@ class FileRenamerPlugin implements DatafieldHeaderPluginInterface, PluginSetting
         foreach ($df['renderPluginInstances'] as $rpi_id => $rpi) {
             if ( $rpi['renderPlugin']['pluginClassName'] === 'odr_plugins.base.file_renamer' ) {
                 // Datafield is using the correct plugin...
-                if ( $is_pre_encrypt_event ) {
-                    // ...but if it's for a preEncrypt event, then need to also check one of the
-                    //  options for this plugin
+                if ( $is_post_upload_event ) {
+                    // ...but if it's for a filePostUpload event, then need to also check one of the
+                    //  options for this plugin.  The optionName isn't changed for legacy reasons.
                     if ( !isset($rpi['renderPluginOptionsMap']['fire_on_pre_encrypt'])
                         || $rpi['renderPluginOptionsMap']['fire_on_pre_encrypt'] === 'yes'
                     ) {
@@ -322,6 +331,12 @@ class FileRenamerPlugin implements DatafieldHeaderPluginInterface, PluginSetting
                     // ...and the semi-encoded value for the list of fields.
                     $field_list_value = trim((string) $rpi['renderPluginOptionsMap']['field_list']);
 
+                    // If this is an image datafield, then changing the file extension is not allowed
+                    if ( $datafield->getFieldType()->getTypeClass() === 'Image' )
+                        $file_extension = 'auto';
+
+
+                    // ----------------------------------------
                     // The first line in this config value is the prefix, while each subsequent line
                     //  is either a field uuid or a string constant
 
@@ -1235,13 +1250,13 @@ class FileRenamerPlugin implements DatafieldHeaderPluginInterface, PluginSetting
 
 
     /**
-     * Attempts to rename a file/image before it actually gets encrypted by the other parts of ODR.
+     * Attempts to rename a file/image after it gets fully uploaded by ODR.
      *
-     * @param FilePreEncryptEvent $event
+     * @param FilePostUploadEvent $event
      *
      * @throws \Exception
      */
-    public function onFilePreEncrypt(FilePreEncryptEvent $event)
+    public function onFilePostUpload(FilePostUploadEvent $event)
     {
         // Need these variables defined out here so that the catch block can use them in case
         //  of an error
@@ -1255,6 +1270,8 @@ class FileRenamerPlugin implements DatafieldHeaderPluginInterface, PluginSetting
             $entity = $event->getFile();
             $drf = $entity->getDataRecordFields();
             $datafield = $drf->getDataField();
+            $datarecord = $drf->getDataRecord();
+            $user = $entity->getCreatedBy();
 
             $typeclass = $datafield->getFieldType()->getTypeClass();
 
@@ -1262,63 +1279,84 @@ class FileRenamerPlugin implements DatafieldHeaderPluginInterface, PluginSetting
             $is_event_relevant = self::isEventRelevant($datafield, true);
             if ( $is_event_relevant ) {
                 // This file was uploaded to the correct field, so it now needs to be processed
-                $this->logger->debug('Want to rename '.$typeclass.' '.$entity->getId().' "'.$entity->getOriginalFileName().'"...', [self::class, 'onFilePreEncrypt()', $typeclass.' '.$entity->getId()]);
+                $this->logger->debug('Want to rename '.$typeclass.' '.$entity->getId().' "'.$entity->getOriginalFileName().'"...', [self::class, 'onFilePostUpload()', $typeclass.' '.$entity->getId()]);
 
                 // ----------------------------------------
-                // Since the file/image hasn't been encrypted yet, it's currently in something of an
-                //  odd state...getLocalFileName() doesn't return the entire path to the file, but
-                //  just the directory the file/image is in instead
-                $local_filepath = $entity->getLocalFileName().'/'.$entity->getOriginalFileName();
-
-                // In order to not wait some unknown amount of time for the file/image to finish
-                //  encrypting, it needs to be renamed before the encryption process...
+                // Determine what the new filename should be
                 $ret = self::getNewFilenames($drf);
                 if ( is_array($ret) ) {
                     // ...and after we find the correct name for the newly uploaded file/image...
                     if ( !isset($ret[$entity->getId()]) )
-                        throw new ODRException('onFilePreEncrypt() unable to find new filename for '.$typeclass.' '.$entity->getId(), 0x08fc0ad3);
+                        throw new ODRException('FileRenamerPlugin::onFilePostUpload() unable to find new filename for '.$typeclass.' '.$entity->getId(), 0x08fc0ad3);
                     $data = $ret[$entity->getId()];
                     $new_filename = $data['new_filename'];
 
                     if ( strlen((string) $new_filename) <= 255 ) {
-                        $this->logger->debug('...renaming '.$typeclass.' '.$entity->getId().' to "'.$new_filename.'"...', [self::class, 'onFilePreEncrypt()', $typeclass.' '.$entity->getId()]);
-
-                        // ...save the new filename in the database...
-                        $meta_entry = null;
-                        if ($typeclass === 'File')
-                            $meta_entry = $entity->getFileMeta();
-                        else
-                            $meta_entry = $entity->getImageMeta();
-
-                        $meta_entry->setOriginalFileName($new_filename);
-                        $this->em->persist($meta_entry);
+                        $this->logger->debug('...renaming '.$typeclass.' '.$entity->getId().' to "'.$new_filename.'"...', [self::class, 'onFilePostUpload()', $typeclass.' '.$entity->getId()]);
 
                         // If the plugin is enforcing a particular file extension...
+                        $old_ext = $new_ext = null;
                         if ( isset($data['new_ext']) ) {
-                            // ...then need to also set a value in the File/Image entity itself
+                            // ...then need to update both values involving the extension inside
+                            //  the File entity
+                            $old_ext = $entity->getExt();
                             $new_ext = $data['new_ext'];
-
                             $entity->setExt($new_ext);
+
+                            $new_localfilename = str_replace('.'.$old_ext, '.'.$new_ext, $entity->getLocalFileName());
+                            $entity->setLocalFileName($new_localfilename);
+
                             $this->em->persist($entity);
                         }
 
-                        // ...and move the file on the server so its location matches the database
-                        rename($local_filepath, $entity->getLocalFileName().'/'.$new_filename);
+                        // The new filename can now be saved in the database
+                        $props = ['original_filename' => $new_filename];
+                        if ($typeclass === 'File')
+                            $this->entity_modify_service->updateFileMeta($user, $entity, $props);
+                        else
+                            $this->entity_modify_service->updateImageMeta($user, $entity, $props);
 
-                        // In theory, the encryption process should continue on as if the user uploaded
-                        //  the file/image with the "correct" name in the first place
+                        // If the plugin is enforcing a particular file extension, and it actually
+                        //  did something...
+                        if ( !is_null($new_ext) && $old_ext !== $new_ext ) {
+                            // ...then the file stored in the non-web-accessible space (and possibly
+                            //  the symlink) need to be renamed
+                            $this->odr_file_service->changeExistingFileExtension($entity, $old_ext, $new_ext);
+                        }
 
-                        // Now that the file/image is named correctly, flush the change
-                        $this->em->flush();
+
+                        // ----------------------------------------
+                        // The change from a "FilePreEncrypt" to a "FilePostUpload" event means this
+                        //  handler now has to dispatch events of its own
+                        try {
+                            $event = new DatafieldModifiedEvent($datafield, $user);
+                            $this->event_dispatcher->dispatch($event, DatafieldModifiedEvent::NAME);
+                        }
+                        catch (\Exception $e) {
+//                            if ( $this->container->getParameter('kernel.environment') === 'dev' )
+//                                throw $e;
+                        }
+
+                        try {
+                            // Do NOT mark the record as updated in the database after encryption
+                            //  finished...stuff was already marked as updated when the initial upload
+                            //  was completed
+                            $event = new DatarecordModifiedEvent($datarecord, $user, false);
+                            $this->event_dispatcher->dispatch($event, DatarecordModifiedEvent::NAME);
+                        }
+                        catch (\Exception $e) {
+//                            if ( $this->container->getParameter('kernel.environment') === 'dev' )
+//                                throw $e;
+                        }
                     }
                     else {
-                        $this->logger->debug('-- (ERROR) unable to save new filename "'.$new_filename.'" for '.$typeclass.' '.$entity->getId().' because it exceeds 255 characters', [self::class, 'onFilePreEncrypt()', $typeclass.' '.$entity->getId()]);
+                        $this->logger->debug('-- (ERROR) unable to save new filename "'.$new_filename.'" for '.$typeclass.' '.$entity->getId().' because it exceeds 255 characters', [self::class, 'onFilePostUpload()', $typeclass.' '.$entity->getId()]);
                     }
                 }
                 else {
                     // ...if getNewFilenames() returns null, then there's some unrecoverable problem
                     //  that prevents the file/image from being renamed
-                    $this->logger->debug('-- (ERROR) unable to rename '.$typeclass.' '.$entity->getId().'...', [self::class, 'onFilePreEncrypt()', $typeclass.' '.$entity->getId()]);
+                    $this->logger->debug('-- (ERROR) unable to rename '.$typeclass.' '.$entity->getId().'...', [self::class, 'onFilePostUpload()', $typeclass.' '.$entity->getId()]);
 
                     // Regardless of the reason why there's a problem, this plugin can't fix it
                     // As such, nothing should be done
@@ -1328,7 +1366,7 @@ class FileRenamerPlugin implements DatafieldHeaderPluginInterface, PluginSetting
         }
         catch (\Exception $e) {
             // Can't really display the error to the user yet, but can log it...
-            $this->logger->debug('-- (ERROR) '.$e->getMessage(), [self::class, 'onFilePreEncrypt()', $typeclass.' '.$entity->getId()]);
+            $this->logger->debug('-- (ERROR) '.$e->getMessage(), [self::class, 'onFilePostUpload()', $typeclass.' '.$entity->getId()]);
 
             // DO NOT want to rethrow the error here...if this subscriber "exits with error", then
             //  any additional subscribers won't run either
@@ -1336,9 +1374,7 @@ class FileRenamerPlugin implements DatafieldHeaderPluginInterface, PluginSetting
         finally {
             // Would prefer if these happened regardless of success/failure...
             if ( $is_event_relevant )
-                $this->logger->debug('finished rename attempt for '.$typeclass.' '.$entity->getId(), [self::class, 'onFilePreEncrypt()', $typeclass.' '.$entity->getId()]);
-
-            // Don't need to clear any caches here, since the file encryption should handle it
+                $this->logger->debug('finished rename attempt for '.$typeclass.' '.$entity->getId(), [self::class, 'onFilePostUpload()', $typeclass.' '.$entity->getId()]);
         }
     }
 
@@ -1402,9 +1438,11 @@ class FileRenamerPlugin implements DatafieldHeaderPluginInterface, PluginSetting
 
 
                 // ----------------------------------------
-                // Like the FilePreEncrypt Event, need to figure out the relevant information to be
+                // Like the FilePostUpload Event, need to figure out the relevant information to be
                 //  able to rename the files/images...
                 $ret = self::getNewFilenames($drf);
+                $extension_changes = [];
+
                 if ( is_array($ret) ) {
                     foreach ($ret as $entity_id => $data) {
                         // ...so for each file/image uploaded to the datafield...
@@ -1420,21 +1458,27 @@ class FileRenamerPlugin implements DatafieldHeaderPluginInterface, PluginSetting
                                 $changes_made = true;
                                 $this->logger->debug('-- renaming '.$typeclass.' '.$entity_id.' from "'.$entity->getOriginalFileName().'" to "'.$new_filename.'"', [self::class, 'onMassEditTrigger()']);
 
-                                // ...save the new filename in the database...
-                                $props = ['original_filename' => $new_filename];
-                                if ($typeclass === 'File')
-                                    $this->entity_modify_service->updateFileMeta($user, $entity, $props, true);
-                                else
-                                    $this->entity_modify_service->updateImageMeta($user, $entity, $props, true);
-
                                 // If the plugin is enforcing a particular file extension...
                                 if ( isset($data['new_ext']) ) {
-                                    // ...then need to also set a value in the File/Image entity itself
+                                    // ...then need to update both values involving the extension inside
+                                    //  the File entity
+                                    $old_ext = $entity->getExt();
                                     $new_ext = $data['new_ext'];
-
+                                    $extension_changes[] = ['old' => $old_ext, 'new' => $new_ext, 'entity' => $entity];
                                     $entity->setExt($new_ext);
+
+                                    $new_localfilename = str_replace('.'.$old_ext, '.'.$new_ext, $entity->getLocalFileName());
+                                    $entity->setLocalFileName($new_localfilename);
+
                                     $this->em->persist($entity);
                                 }
+
+                                // The new filename can now be saved in the database
+                                $props = ['original_filename' => $new_filename];
+                                if ($typeclass === 'File')
+                                    $this->entity_modify_service->updateFileMeta($user, $entity, $props, true);  // delay flush
+                                else
+                                    $this->entity_modify_service->updateImageMeta($user, $entity, $props, true);
                             }
                             else {
                                 $this->logger->debug('-- (ERROR) unable to save new filename "'.$new_filename.'" for '.$typeclass.' '.$entity_id.' because it exceeds 255 characters', [self::class, 'onMassEditTrigger()']);
@@ -1447,6 +1491,22 @@ class FileRenamerPlugin implements DatafieldHeaderPluginInterface, PluginSetting
 
                     // Now that the files/images are named correctly, flush the changes
                     $this->em->flush();
+
+                    // Have to trigger any file extension change after the flush...if this took place
+                    //  before the flush, and an exception happened, then the database would get
+                    //  rolled back...but the extension change in the filesystem would remain, and
+                    //  the file would no longer be accessible from inside ODR
+                    foreach ($extension_changes as $change) {
+                        $old_ext = $change['old'];
+                        $new_ext = $change['new'];
+                        $entity = $change['entity'];
+
+                        if ( $old_ext !== $new_ext ) {
+                            // ...the file stored in the non-web-accessible space (and possibly
+                            //  the symlink) need to be renamed
+                            $this->odr_file_service->changeExistingFileExtension($entity, $old_ext, $new_ext);
+                        }
+                    }
                 }
                 else {
                     // ...if getNewFilenames() returns null, then there's some unrecoverable problem

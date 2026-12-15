@@ -14,7 +14,7 @@ odr_plugins.base.file_renamer:
     suppress_no_fields_note: false
     description: This plugin attempts to rename any file/image that gets uploaded to the attached field, based on the values of other related datafields.  This is an advanced plugin that only works on a proper relational database setup...while there are some safeguards, the plugin can't avoid giving you the option to make completely nonsensical configurations.
     registered_events:
-        FilePreEncryptEvent: onFilePreEncrypt
+        FilePostUploadEvent: onFilePostUpload
         MassEditTriggerEvent: onMassEditTrigger
 
     required_fields:
@@ -35,7 +35,7 @@ odr_plugins.base.file_renamer:
             name: File Extension
             type: string
             default: "auto"
-            description: If "auto", then the uploaded file's extension is not changed.  Must not be blank or end with a period.
+            description: If "auto", then the uploaded file's extension is not changed...must not be blank or end with a period.  This option is ignored for Image fields.
             display_order: 1
 
         period_substitute:
@@ -78,11 +78,11 @@ odr_plugins.base.file_renamer:
             display_order: 6
 
         fire_on_pre_encrypt:
-            name: Fire onPreEncrypt?
+            name: Fire onFilePostUpload?
             type: string
             default: yes
             choices: no||No,yes||Yes
-            description: Set to "No" when the filename depends on a field that also requires a preEncrypt event.
+            description: Set to "No" when the filename depends on a field that also requires a filePostUpload event.
             display_order: 7
 
 

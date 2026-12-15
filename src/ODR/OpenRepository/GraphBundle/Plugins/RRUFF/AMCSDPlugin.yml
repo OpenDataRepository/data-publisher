@@ -5,7 +5,7 @@ odr_plugins.rruff.amcsd:
     render: odr_plugins.rruff.amcsd
     version: 1.6.0
     override_fields: true
-    override_field_reload: false
+    override_field_reload: true
     override_child: false
     override_table_fields: true
     override_export: false
@@ -16,7 +16,7 @@ odr_plugins.rruff.amcsd:
     registered_events:
         DatarecordCreatedEvent: onDatarecordCreate
         FileDeletedEvent: onFileDeleted
-        FilePreEncryptEvent: onFilePreEncrypt
+        FilePostUploadEvent: onFilePostUpload
         MassEditTriggerEvent: onMassEditTrigger    # Listening to this event is only useful because of the possibility of plugin changes...generally, re-reading a file doesn't really do anything of value
 
     ##### IMPORTANT #####

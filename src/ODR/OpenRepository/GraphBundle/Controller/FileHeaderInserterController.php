@@ -43,7 +43,6 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
-
 class FileHeaderInserterController extends ODRCustomController
 {
 
@@ -185,7 +184,7 @@ class FileHeaderInserterController extends ODRCustomController
 
 
             // ----------------------------------------
-            $updated_datafield_list = $updated_datarecord_list = [];
+//            $updated_datafield_list = $updated_datarecord_list = [];
             foreach ($drf_list as $drf_id => $drf) {
                 // Shouldn't happen, but just in case...
                 if ( is_null($drf) )
@@ -193,50 +192,48 @@ class FileHeaderInserterController extends ODRCustomController
 
                 $changes_made = $plugin_service->executeOnFileDatafield($drf, $user, true);
 
-                // If any of the files in this drf entry were modified...
-                if ( $changes_made ) {
-                    // ...then they need to have events fired once we're done here
-                    $df = $drf->getDataField();
-                    $dr = $drf->getDataRecord();
-
-                    $updated_datafield_list[$df->getId()] = $df;
-                    $updated_datarecord_list[$dr->getId()] = $dr;
-                }
+//                // If any of the files in this drf entry were modified...
+//                if ( $changes_made ) {
+//                    // ...then they need to have events fired once we're done here
+//                    $df = $drf->getDataField();
+//                    $dr = $drf->getDataRecord();
+//
+//                    $updated_datafield_list[$df->getId()] = $df;
+//                    $updated_datarecord_list[$dr->getId()] = $dr;
+//                }
             }
 
-            // Only fire events if something changed
-            if ( !empty($updated_datafield_list) || !empty($updated_datarecord_list) ) {
-                // Now that the files/images are named correctly, flush the changes
-                $em->flush();
-
-                // Need to fire off one of these events for each datafield that got updated...
-                foreach ($updated_datafield_list as $df_id => $df) {
-                    try {
-                        $event = new DatafieldModifiedEvent($df, $user);
-                        $dispatcher->dispatch($event, DatafieldModifiedEvent::NAME);
-                    }
-                    catch (\Exception) {
-                        // ...don't want to rethrow the error since it'll interrupt everything after this
-                        //  event
-//                        if ( $this->getParameter('kernel.environment') === 'dev' )
-//                            throw $e;
-                    }
-                }
-
-                // Need to fire off one of these events for each datarecord that got updated...
-                foreach ($updated_datarecord_list as $dr_id => $dr) {
-                    try {
-                        $event = new DatarecordModifiedEvent($datarecord, $user);
-                        $dispatcher->dispatch($event, DatarecordModifiedEvent::NAME);
-                    }
-                    catch (\Exception) {
-                        // ...don't want to rethrow the error since it'll interrupt everything after this
-                        //  event
-//                        if ( $this->getParameter('kernel.environment') === 'dev' )
-//                            throw $e;
-                    }
-                }
-            }
+            // TODO - are these needed?  execution path goes through ODRFileService, which always fires events...
+//            // Only fire events if something changed
+//            if ( !empty($updated_datafield_list) || !empty($updated_datarecord_list) ) {
+//                // Need to fire off one of these events for each datafield that got updated...
+//                foreach ($updated_datafield_list as $df_id => $df) {
+//                    try {
+//                        $event = new DatafieldModifiedEvent($df, $user);
+//                        $dispatcher->dispatch($event, DatafieldModifiedEvent::NAME);
+//                    }
+//                    catch (\Exception) {
+//                        // ...don't want to rethrow the error since it'll interrupt everything after this
+//                        //  event
+////                        if ( $this->getParameter('kernel.environment') === 'dev' )
+////                            throw $e;
+//                    }
+//                }
+//
+//                // Need to fire off one of these events for each datarecord that got updated...
+//                foreach ($updated_datarecord_list as $dr_id => $dr) {
+//                    try {
+//                        $event = new DatarecordModifiedEvent($datarecord, $user);
+//                        $dispatcher->dispatch($event, DatarecordModifiedEvent::NAME);
+//                    }
+//                    catch (\Exception) {
+//                        // ...don't want to rethrow the error since it'll interrupt everything after this
+//                        //  event
+////                        if ( $this->getParameter('kernel.environment') === 'dev' )
+////                            throw $e;
+//                    }
+//                }
+//            }
         }
         catch (\Exception $e) {
             $source = 0x36d9d650;
@@ -365,7 +362,7 @@ class FileHeaderInserterController extends ODRCustomController
                 // ----------------------------------------
                 // Technically can do this without a try/catch block, but no real reason not to use one
                 try {
-                    // Since there are at least three places where file headers need to be dealt with,
+                    // Since there are at least three places where file headers can be updated,
                     //  it's better to have the render plugin do all the work
 
                     // This particular place, however, is allowed to throw exceptions to notify
@@ -383,35 +380,36 @@ class FileHeaderInserterController extends ODRCustomController
                 }
             }
 
-            // Only fire events if something changed
-            if ( $change_made ) {
-                // Now that the files/images are named correctly, flush the changes
-                $em->flush();
-
-                // Fire off an event notifying that the modification of the datafield is done
-                try {
-                    $event = new DatafieldModifiedEvent($datafield, $user);
-                    $dispatcher->dispatch($event, DatafieldModifiedEvent::NAME);
-                }
-                catch (\Exception $e) {
-                    // ...don't want to rethrow the error since it'll interrupt everything after this
-                    //  event
-//                        if ( $this->getParameter('kernel.environment') === 'dev' )
-//                            throw $e;
-                }
-
-                // Since a file got renamed, need to mark the record as updated
-                try {
-                    $event = new DatarecordModifiedEvent($datarecord, $user);
-                    $dispatcher->dispatch($event, DatarecordModifiedEvent::NAME);
-                }
-                catch (\Exception) {
-                    // ...don't want to rethrow the error since it'll interrupt everything after this
-                    //  event
-//                        if ( $this->getParameter('kernel.environment') === 'dev' )
-//                            throw $e;
-                }
-            }
+            // TODO - are these needed?  execution path goes through ODRFileService, which always fires events...
+//            // Only fire events if something changed
+//            if ( $change_made ) {
+//                // Now that the files/images are named correctly, flush the changes
+//                $em->flush();
+//
+//                // Fire off an event notifying that the modification of the datafield is done
+//                try {
+//                    $event = new DatafieldModifiedEvent($datafield, $user);
+//                    $dispatcher->dispatch($event, DatafieldModifiedEvent::NAME);
+//                }
+//                catch (\Exception $e) {
+//                    // ...don't want to rethrow the error since it'll interrupt everything after this
+//                    //  event
+////                        if ( $this->getParameter('kernel.environment') === 'dev' )
+////                            throw $e;
+//                }
+//
+//                // Since a file got renamed, need to mark the record as updated
+//                try {
+//                    $event = new DatarecordModifiedEvent($datarecord, $user);
+//                    $dispatcher->dispatch($event, DatarecordModifiedEvent::NAME);
+//                }
+//                catch (\Exception) {
+//                    // ...don't want to rethrow the error since it'll interrupt everything after this
+//                    //  event
+////                        if ( $this->getParameter('kernel.environment') === 'dev' )
+////                            throw $e;
+//                }
+//            }
         }
         catch (\Exception $e) {
             $source = 0x17e250dc;
