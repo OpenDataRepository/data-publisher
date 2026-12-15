@@ -320,6 +320,34 @@ In each of those vhosts it:
 If Apache's configuration check fails, it puts the vhost files back. It also creates the site's
 branding file, if there isn't one yet.
 
+#### A site that isn't ODR or WordPress
+
+The gate works for any site on the server's Apache, because it doesn't use ODR or WordPress. The
+instance directory is only where the site's gate page branding and downloaded logo are kept. A
+site without one gets a small placeholder directory instead (med.rruff.net uses this):
+
+```bash
+mkdir -p /etc/odr-gate/med/app/config /etc/odr-gate/med/var
+./docs/server/bot-bans/bin/odr-gate add-site med.rruff.net --instance /etc/odr-gate/med --rules none --site-name "<name for the gate page>"
+```
+
+`add-site` needs `app/config` to exist, and writes `gate_branding.ini` there. `var/` is where
+`refresh-logos` puts the logo. Use `--rules none`: the `rruff` rule set is for the WordPress
+site's urls. Before adding the site, check that:
+- PHP runs for the vhost. If PHP-FPM is set up per vhost and this one has none,
+  `/odr-gate/challenge.php` isn't run.
+- A vhost that proxies everything (`ProxyPass /`) has `ProxyPass /odr-gate/ !` before it.
+  Otherwise the gate page's url goes to the backend.
+
+How it differs from an ODR or WordPress site:
+- Every visitor answers the check: there are no logins, so no member pass.
+- A pass from another site isn't good here unless both are under a shared domain (see
+  `odr_pass_scope` in `odr-gate.conf`; only `odr.io` is set up). A pass from www.rruff.net
+  doesn't cover med.rruff.net.
+- Scripts and downloads (`curl`, `wget`) get the challenge, and are banned after 40 in a day,
+  from every site on the server. If people fetch files this way, give those urls an exception
+  ([Changing the rules](#changing-the-rules)).
+
 ### 3. Brand each site
 
 Edit `<instance>/app/config/gate_branding.ini`. Every setting is optional, and changes show up
