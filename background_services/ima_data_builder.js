@@ -197,6 +197,16 @@ async function app() {
                     await writeFile(mineral_data_amcsd_filename, content);
                     // End Create list of AMCSD minerals
 
+                    // Create list of AMCSD codes (database_code_amcsd => record uuid)
+                    content = '';
+                    if(!data.ima_update_rebuild) {
+                        content = '<?php ' + '$amcsd_codes = [];\n';
+                    }
+                    let amcsd_codes_filename = basepath + data.mineral_data + '_amcsd_codes.' + tmp_file_extension;
+                    console.log('writeFile: ' + amcsd_codes_filename);
+                    await writeFile(amcsd_codes_filename, content);
+                    // End Create list of AMCSD codes
+
                     // Create list of journal names
                     if(!data.ima_update_rebuild) {
                         content = '<?php ' + '$journal_names = [];\n';
@@ -561,6 +571,7 @@ async function app() {
                         record.cell_params_type = 'amcsd';
                         record.tracked_job_id = tracked_job.id;
                         record.author_names_filename = author_names_filename;
+                        record.amcsd_codes_filename = amcsd_codes_filename;
                         record.api_user = data.api_user;
                         record.api_key = data.api_key;
                         record.api_login_url = data.api_login_url;
@@ -656,6 +667,7 @@ async function app() {
                     record.mineral_data_rruff_filename = mineral_data_rruff_filename;
                     record.mineral_data_journal_filename = mineral_data_journal_filename;
                     record.mineral_data_amcsd_filename = mineral_data_amcsd_filename;
+                    record.amcsd_codes_filename = amcsd_codes_filename;
                     record.author_names_filename = author_names_filename;
                     record.cell_params_filename = cell_params_filename;
                     record.paragenetic_modes_filename = paragenetic_modes_filename;

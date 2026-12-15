@@ -91,6 +91,18 @@ async function app() {
                                 console.log('writeFile (A): ' + output_path + '/amcsd_mineral_names_update.php');
                                 await appendFile(output_path + '/amcsd_mineral_names_update.php', file_data, () => {});
 
+                                // AMCSD Code List (database_code_amcsd => record uuid).  Absent on a
+                                //  job queued before this list existed.  The update file is started
+                                //  with "<?php" if no full build has created it yet.
+                                if(data.amcsd_codes_filename !== undefined) {
+                                    file_data = await readFile(data.amcsd_codes_filename);
+                                    if(!fs.existsSync(output_path + '/amcsd_codes_update.php')) {
+                                        await writeFile(output_path + '/amcsd_codes_update.php', '<?php \n');
+                                    }
+                                    console.log('writeFile (A): ' + output_path + '/amcsd_codes_update.php');
+                                    await appendFile(output_path + '/amcsd_codes_update.php', file_data);
+                                }
+
                                 // Author Names Test
                                 file_data = await readFile(data.author_names_filename);
                                 console.log('writeFile (A): ' + output_path + '/author_names_update.php');
@@ -145,6 +157,11 @@ async function app() {
                                 await fs.rename(data.mineral_data_amcsd_filename, output_path + '/amcsd_mineral_names.php', () => {});
                                 console.log('writeFile: ' + output_path + '/amcsd_mineral_names.php');
 
+                                // AMCSD Codes (database_code_amcsd => record uuid)
+                                if(data.amcsd_codes_filename !== undefined) {
+                                    await fs.rename(data.amcsd_codes_filename, output_path + '/amcsd_codes.php', () => {});
+                                    console.log('writeFile: ' + output_path + '/amcsd_codes.php');
+                                }
 
                                 // Author Names
                                 await fs.rename(data.author_names_filename, output_path + '/author_names.php', () => {});
@@ -181,6 +198,9 @@ async function app() {
                                 await writeFile(output_path + '/journal_names_update.php', '<?php \n');
                                 await writeFile(output_path + '/rruff_mineral_names_update.php', '<?php \n');
                                 await writeFile(output_path + '/amcsd_mineral_names_update.php', '<?php \n');
+                                if(data.amcsd_codes_filename !== undefined) {
+                                    await writeFile(output_path + '/amcsd_codes_update.php', '<?php \n');
+                                }
                                 await writeFile(output_path + '/cellparams_data_update.js', '');
                                 await writeFile(output_path + '/references_update.js', '');
                                 await writeFile(output_path + '/master_tag_data_update.js', '');
