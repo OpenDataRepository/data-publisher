@@ -383,9 +383,8 @@ class APIController extends ODRCustomController
                     'baseurl' => $this->getParameter('site_baseurl'),
                 ];
 
-                if ($this->has('odr.jupyterhub_bridge.username_service'))
-                    $user_array['jupyterhub_username'] = $this->container->get('odr.jupyterhub_bridge.username_service')->getJupyterhubUsername($user);
-
+//                if ($this->has('odr.jupyterhub_bridge.username_service'))
+//                    $user_array['jupyterhub_username'] = $this->container->get('odr.jupyterhub_bridge.username_service')->getJupyterhubUsername($user);
 
                 // Symfony already knows the request format due to use of the _format parameter in the route
                 $format = $request->getRequestFormat();
@@ -5581,6 +5580,8 @@ class APIController extends ODRCustomController
             if ($data_record->getDeletedAt() != null)
                 throw new ODRNotFoundException('Datarecord');
 
+            /** @var EntityDeletionService $ed_service */
+            $ed_service = $this->entity_deletion_service;
             /** @var PermissionsManagementService $pm_service */
             $pm_service = $this->permissions_management_service;
             // Ensure user has permissions to be doing this
@@ -5598,7 +5599,7 @@ class APIController extends ODRCustomController
                 // File
                 case 'File':
                     $deleting_file = true;
-                    $em->remove($file);
+                    $ed_service->deleteFile($file, $user);
                     break;
 
                 // Image
@@ -5611,17 +5612,7 @@ class APIController extends ODRCustomController
                             $parent = $image;
                         }
 
-                        /** @var Image[] $images */
-                        $images = $em->getRepository('ODR\AdminBundle\Entity\Image')->findBy(
-                            [
-                                'parent' => $parent->getId()
-                            ]
-                        );
-
-                        foreach ($images as $del_image) {
-                            $em->remove($del_image);
-                        }
-
+                        $ed_service->deleteImage($parent, $user);
                     }
                     break;
             }
@@ -6387,7 +6378,7 @@ class APIController extends ODRCustomController
                         }
 
                         // Upload the new file
-                        $odr_upload_service->uploadNewFile(
+                        $odr_file_service->uploadNewFile(
                             $destination_folder . '/' . $original_filename,
                             $user,
                             $drf,
@@ -6414,7 +6405,7 @@ class APIController extends ODRCustomController
                         }
 
                         // Upload the new image
-                        $odr_upload_service->uploadNewImage(
+                        $odr_file_service->uploadNewImage(
                             $destination_folder . '/' . $original_filename,
                             $user,
                             $drf,
@@ -7343,6 +7334,8 @@ class APIController extends ODRCustomController
 
             /** @var CryptoService $crypto_service */
             $crypto_service = $this->crypto_service;
+            /** @var ODRFileService $odr_file_service */
+            $odr_file_service = $this->odr_file_service;
             /** @var PermissionsManagementService $pm_service */
             $pm_service = $this->permissions_management_service;
             /** @var StatisticsService $statistics_service */
@@ -7376,8 +7369,8 @@ class APIController extends ODRCustomController
             if ($datatype->getDeletedAt() != null)
                 throw new ODRNotFoundException('Datatype');
 
-            // Files/Images that aren't done encrypting shouldn't be downloaded
-            if ($obj->getEncryptKey() === '')
+            // Files/Images that aren't done uploading shouldn't be downloaded
+            if ($obj->getOriginalChecksum() === '')
                 throw new ODRNotFoundException('File');
 
 
@@ -7407,23 +7400,8 @@ class APIController extends ODRCustomController
                     throw new ODRNotImplementedException('Currently not allowed to download files larger than ' . $max_filesize_mb . 'MB');
 
                 // Ensure file exists on the server before attempting to serve it...
-                $filename = 'File_' . $file->getId() . '.' . $file->getExt();
-                if (!$file->isPublic())
-                    $filename = md5($file->getOriginalChecksum() . '_' . $file->getId() . '_' . $user->getId()) . '.' . $file->getExt();
-
-                $local_filepath = realpath($this->getParameter('odr_web_directory') . '/' . $file->getUploadDir() . '/' . $filename);
-                if (!$local_filepath)
-                    $local_filepath = $crypto_service->decryptFile($file->getId(), $filename);
-
-                $handle = fopen($local_filepath, 'r');
-                if ($handle === false)
-                    throw new FileNotFoundException($local_filepath);
-
-
-                // Attach the original filename to the download
-                $display_filename = $file->getOriginalFileName();
-                if ($display_filename == null)
-                    $display_filename = 'File_' . $file->getId() . '.' . $file->getExt();
+                $filepath = $crypto_service->getFileDownloadPath($file);
+                $response = $odr_file_service->createDownloadResponse($file, $filepath);
 
                 // Log the download for statistics
                 $ip_address = $request->getClientIp();
@@ -7437,45 +7415,14 @@ class APIController extends ODRCustomController
                     $datarecord->getId()
                 );
 
-                // Set up a response to send the file back
-                $response = new StreamedResponse();
-                $response->setPrivate();
-                $response->headers->set('Content-Length', filesize($local_filepath));        // TODO - apparently this isn't sent?
-                $response->headers->set('Content-Disposition', 'attachment; filename="' . $display_filename . '";');
-                $response->headers->set('Content-Type', mime_content_type($local_filepath));
-
-                // Use symfony's StreamedResponse to send the decrypted file back in chunks to the user
-                $response->setCallback(function () use ($handle): void {
-                    while (!feof($handle)) {
-                        $buffer = fread($handle, 65536);    // attempt to send 64Kb at a time
-                        echo $buffer;
-                        flush();
-                    }
-                    fclose($handle);
-                });
-
-                // If file is non-public, delete the decrypted version off the server
-                if (!$file->isPublic())
-                    unlink($local_filepath);
-
                 return $response;
             } else if ($typeclass === 'Image') {
                 /** @var Image $image */
                 $image = $obj;
 
-                // Ensure file exists before attempting to download it
-                $filename = 'Image_' . $image->getId() . '.' . $image->getExt();
-                if (!$image->isPublic())
-                    $filename = md5($image->getOriginalChecksum() . '_' . $image->getId() . '_' . $user->getId()) . '.' . $image->getExt();
-
-                // Ensure the image exists in decrypted format
-                $image_path = realpath($this->getParameter('odr_web_directory') . '/' . $filename);     // realpath() returns false if file does not exist
-                if (!$image->isPublic() || !$image_path)
-                    $image_path = $crypto_service->decryptImage($image->getId(), $filename);
-
-                $handle = fopen($image_path, 'r');
-                if ($handle === false)
-                    throw new FileNotFoundException($image_path);
+                // Ensure image exists before attempting to download it
+                $filepath = $crypto_service->getImageDownloadPath($image);
+                $response = $odr_file_service->createDownloadResponse($image, $filepath);
 
                 // Log the download for statistics
                 $ip_address = $request->getClientIp();
@@ -7488,56 +7435,6 @@ class APIController extends ODRCustomController
                     $user_agent,
                     $datarecord->getId()
                 );
-
-                // Have to send image headers first...
-                $response = new Response();
-                $response->setPrivate();
-
-                switch (strtolower($image->getExt())) {
-                    case 'gif':
-                        $response->headers->set('Content-Type', 'image/gif');
-                        break;
-                    case 'png':
-                        $response->headers->set('Content-Type', 'image/png');
-                        break;
-                    case 'jpg':
-                    case 'jpeg':
-                        $response->headers->set('Content-Type', 'image/jpeg');
-                        break;
-                }
-
-                // Attach the image's original name to the headers...
-                $display_filename = $image->getOriginalFileName();
-                if ($display_filename == null)
-                    $display_filename = 'Image_' . $image->getId() . '.' . $image->getExt();
-
-                $response->headers->set('Content-Disposition', 'inline; filename="' . $display_filename . '";');
-                $response->sendHeaders();
-
-                // After headers are sent, send the image itself
-                $im = null;
-                switch (strtolower($image->getExt())) {
-                    case 'gif':
-                        $im = imagecreatefromgif($image_path);
-                        imagegif($im);
-                        break;
-                    case 'png':
-                        $im = imagecreatefrompng($image_path);
-                        imagepng($im);
-                        break;
-                    case 'jpg':
-                    case 'jpeg':
-                        $im = imagecreatefromjpeg($image_path);
-                        imagejpeg($im);
-                        break;
-                }
-                imagedestroy($im);
-
-                fclose($handle);
-
-                // If the image isn't public, delete the decrypted version so it can't be accessed without going through symfony
-                if (!$image->isPublic())
-                    unlink($image_path);
 
                 return $response;
             }

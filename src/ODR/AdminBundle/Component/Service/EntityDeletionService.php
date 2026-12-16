@@ -1552,7 +1552,7 @@ class EntityDeletionService
 
             foreach ($all_images as $img) {
                 // Delete the symlink for this image from the server, if it exists
-                $accessible_filepath = $this->crypto_service->getImageDownloadPath($image, 'accessible');
+                $accessible_filepath = $this->crypto_service->getImageDownloadPath($img, 'accessible');
                 if ( file_exists($accessible_filepath) )
                     unlink($accessible_filepath);
 

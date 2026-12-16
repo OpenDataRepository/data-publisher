@@ -490,7 +490,7 @@ class ODRFileService
             throw new ODRException('Unable to open existing file at "'.$absolute_filepath.'"', true);
 
         // Attach the original filename to the download
-        $display_filename = $file->getOriginalFileName();
+        $display_filename = $file->getOriginalFileName();  // NOTE: thumbnail images return their parent's name
         if ($display_filename == null) {
             $default_filename = 'File_'.$file->getUniqueId().'.'.$file->getExt();
             if ( $file instanceof Image )
