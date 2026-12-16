@@ -1073,8 +1073,6 @@ class ODRRenderService
         $datafield_permissions = $user_permissions['datafields'];
         $is_datatype_admin = $this->permissions_service->isDatatypeAdmin($user, $top_level_datatype);
 
-        $this->permissions_service->filterByGroupPermissions($datatype_array, $datarecord_array, $user_permissions);
-
         // Inline linking requires the insertion of a "fake" datarecord into the child/linked datatype
         //  during the reload process
         if ( isset($extra_parameters['insert_fake_datarecord']) || isset($extra_parameters['inline_link']) ) {
@@ -1112,6 +1110,9 @@ class ODRRenderService
             //  for the CacheService to save the formatted values so this doesn't have to execute
             //  every single time
         }
+
+        // Filtering MUST happen after the namefield helper service runs
+        $this->permissions_service->filterByGroupPermissions($datatype_array, $datarecord_array, $user_permissions);
 
         // Building the token list requires filtering to be done first...
         if ( isset($extra_parameters['token_list']) )

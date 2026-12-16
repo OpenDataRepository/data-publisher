@@ -138,9 +138,19 @@ class ReferencesPlugin extends ODRReferencePlugins implements DatatypePluginInte
                         'html' => $citations['html'],
                     ];
 
-                    // Store the datarecord back in the cache
+                    // Store the citation back in the original cache entry too
                     $formatted_datarecord_data = $this->cache_service->get('cached_datarecord_'.$grandparent_datarecord_id);
-                    $formatted_datarecord_data[$datarecord_id] = $datarecord;
+
+                    if ( !isset($formatted_datarecord_data[$datarecord_id]['cached_reference']) )
+                        $formatted_datarecord_data[$datarecord_id]['cached_reference'] = [];
+                    if ( !isset($formatted_datarecord_data[$datarecord_id]['cached_reference'][$format]) )
+                        $formatted_datarecord_data[$datarecord_id]['cached_reference'][$format] = [];
+
+                    $formatted_datarecord_data[$datarecord_id]['cached_reference'][$format] = [
+                        'text' => $citations['text'],
+                        'html' => $citations['html'],
+                    ];
+
                     $this->cache_service->set('cached_datarecord_'.$grandparent_datarecord_id, $formatted_datarecord_data);
                 }
 

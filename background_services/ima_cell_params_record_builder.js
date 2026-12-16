@@ -362,6 +362,24 @@ async function app() {
                      */
                     else if(record.cell_params_type === 'amcsd') {
                         console.log('Processing AMCSD Record');
+
+                        // AMCSD code -> record uuid, for redirecting /odr/amcsd/<code> to the
+                        //  record's static page (the astra child theme).  Every public record with
+                        //  a code, whether or not it has cell parameters or an IMA record.
+                        //  cell_parameter_id is the database_code_amcsd field in amcsd_record_map.
+                        let amcsd_code = String((await findValue(amcsd_map.cell_parameter_id, record_data)) || '').trim();
+                        if(
+                            record.amcsd_codes_filename !== undefined
+                            && /^\d{7}$/.test(amcsd_code)
+                            && /^[0-9a-f]+$/.test(record_data['record_uuid'] || '')
+                            && record_data._record_metadata !== undefined
+                            && record_data._record_metadata._public_date !== undefined
+                            && record_data._record_metadata._public_date !== "2200-01-01 00:00:00"
+                        ) {
+                            await appendFile(record.amcsd_codes_filename,
+                                '$amcsd_codes["' + amcsd_code + '"] = "' + record_data['record_uuid'] + '";\n');
+                        }
+
                         if(
                             await findValue(amcsd_map.a, record_data) !== ''
                             || await findValue(amcsd_map.pressure, record_data) !== ''

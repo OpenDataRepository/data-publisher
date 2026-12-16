@@ -416,8 +416,15 @@ class DefaultController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstr
             //  this server...challenging again would be a second reCAPTCHA for the same person.
             //  Apache sets this variable, not the visitor; after the internal re-dispatch to
             //  app.php it's called REDIRECT_odr_gate_via.
+            // NOTE: a solved reCAPTCHA is 'passed', or 'passed_shared' on *.odr.io; a logged-in
+            //  user's member pass is 'member' / 'member_shared'.  Any new value for a visitor the
+            //  Apache gate has cleared goes here, and in the wordpress theme's odr_search_gate.php.
             $apache_gate = (string)$request->server->get('odr_gate_via', $request->server->get('REDIRECT_odr_gate_via', ''));
-            $cleared_by_apache = in_array($apache_gate, array('passed', 'crawler', 'trusted'), true);
+            $cleared_by_apache = in_array(
+                $apache_gate,
+                array('passed', 'passed_shared', 'member', 'member_shared', 'crawler', 'trusted'),
+                true
+            );
 
             if ( $current_user === 'anon.' && !$cleared_by_apache ) {
                 /** @var RecaptchaService $recaptcha_service */
