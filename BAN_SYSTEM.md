@@ -36,7 +36,9 @@ Protects the sites on an ODR server from automated traffic in two layers:
       approved crawler (Google, Bing, DDG)     ──► straight through        gate=crawler
    4. valid pass cookie for this site          ──► straight through        gate=passed
       valid member pass (logged in), any address ──► straight through      gate=member
-   5. an image (.png, .svg, .ico …)            ──► plain 404               gate=image_404
+   5. a stylesheet, script or font that exists ──► straight through        gate=asset
+      one that doesn't                         ──► plain 404               gate=asset_404
+      an image (.png, .svg, .ico …)            ──► plain 404               gate=image_404
       anything else                            ──► the site's gate page    gate=challenge
                   │
                   ▼
@@ -98,6 +100,15 @@ press of Continue sends an empty answer. ODR's and WordPress's own search challe
 from an earlier visit, Safari's `apple-touch-icon*.png`, the rest of a page after the address
 changed. As challenges (or, for the root touch icons, as junk urls) these counted towards banning
 real visitors. A 404 gives nothing away.
+
+**Stylesheets, scripts and fonts aren't challenged either.** If the file exists (under the site's
+document root, or under the ODR instance's `web` directory for the Alias prefixes in
+`ODR_GATE_ODR_PATHS`, such as `/odr_rruff/js/…`) it's
+served without a pass (`gate=asset`); if not, a plain 404 (`gate=asset_404`, never counted). A page
+asks for a hundred of them at once, so a page drawing them from a site where the visitor has no
+pass (a static page saved for another site, say) used up fail2ban's 40 in one load. They're static
+files, cheap to serve, and give a scraper nothing. Only existing files skip the gate, since a
+missing `.js` url could be a WordPress or ODR route.
 
 **A form the gate stops.** If a visitor's pass stops working between loading a form and
 submitting it (their address changed, e.g. iCloud Private Relay), the gate stops the POST. What
@@ -192,7 +203,7 @@ solves two reCAPTCHAs.
 
 - Bans cover ports 80 and 443 only, so a mistaken ban can't lock anyone out of ssh.
 - Addresses in fail2ban's `odr_ignoreip` (the server, the office) are never banned.
-- `approved_404`, `approved_410`, `challenge-unreachable`, `gate-logo`, `image_404` and ordinary 404s
+- `approved_404`, `approved_410`, `challenge-unreachable`, `gate-logo`, `image_404`, `asset_404` and ordinary 404s
   (a missing image on a real page) are never counted.
 
 ## Log values
@@ -219,6 +230,8 @@ add them to its own log with `%{X-ODR-Gate}o` if wanted.
 | `challenge-unreachable` ● | Google or Cloudflare couldn't be asked, or didn't accept our secret key, so the challenge was shown again. Apache's error log says which (`odr-gate:`). Not counted. |
 | `gate-logo` ● | the gate page's logo: a browser drew the page. Not counted. |
 | `image_404` ● | an image asked for without a pass: a plain 404 instead of the challenge. Not counted. |
+| `asset` | a stylesheet, script or font that exists: served without a pass |
+| `asset_404` ● | a stylesheet, script or font that doesn't exist, asked for without a pass: a plain 404. Not counted. |
 | `gate-misconfigured` ● | the gate couldn't read its settings (503). See Troubleshooting. |
 | `minimal_404` ● | a url no real page can match (404). **Counted by fail2ban** (10 in 24 h bans). |
 | `approved_404` ● | the same, for an approved crawler. Not counted. |
@@ -449,6 +462,7 @@ grep -oE 'gate=(challenge[a-z-]*|solved) site=[^ ]+ check=[a-z]+' /var/log/apach
 | Shared domains (one pass for every site under it) | the `odr_pass_scope` lines in `/etc/apache2/conf-available/odr-gate.conf` | `systemctl reload apache2` |
 | Never-ban addresses | `odr_ignoreip` in `/etc/fail2ban/jail.d/odr.local` | `fail2ban-client reload` |
 | Ban limits (`maxretry`, `findtime`, `bantime`) | `/etc/fail2ban/jail.d/odr.local`. `odr-gate install` keeps them; `odr-gate install --reset-limits` puts back the repository's | `fail2ban-client reload` |
+| Url prefixes aliased to an ODR web directory, whose stylesheets and scripts skip the gate | `ODR_GATE_ODR_PATHS` in `/etc/apache2/conf-available/odr-gate.conf` (default `odr_[A-Za-z0-9_]+`: `/odr_rruff`, `/odr_data`), or a `Define ODR_GATE_ODR_PATHS …` line in `/etc/apache2/odr-gate-local.conf` | `systemctl reload apache2` |
 | Ban a bot by user agent, on every site | the `(Amazonbot)` list in `/etc/apache2/conf-available/odr-gate.conf`, e.g. `(Amazonbot\|Bytespider)` | `systemctl reload apache2` |
 | Ban a bot by its published addresses | `SOURCES` in `src/ODR/AdminBundle/Command/UpdateBannedBotIpsCommand.php` | next cron run |
 | A new rule set for a site | a new `/etc/apache2/conf-available/odr-gate-rules-<name>.conf`, then `Use OdrGate <instance> <name>` | `systemctl reload apache2` |
