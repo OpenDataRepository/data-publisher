@@ -305,9 +305,9 @@
         }
 
 {% if is_oversized_search_key %}
-        $("#ODRSearchKeyWarning").removeClass('ODRHidden');
+        HandleOversizedSearchKey(true);
 {% else %}
-        $("#ODRSearchKeyWarning").addClass('ODRHidden');
+        HandleOversizedSearchKey(false);
 {% endif %}
 
 {% if display_theme_warning %}

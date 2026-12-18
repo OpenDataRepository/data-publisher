@@ -82,9 +82,9 @@
             window.sessionStorage.setItem('odr_tab_id', '{{ odr_tab_id }}');
 
 {% if is_oversized_search_key %}
-        $("#ODRSearchKeyWarning").removeClass('ODRHidden');
+        HandleOversizedSearchKey(true);
 {% else %}
-        $("#ODRSearchKeyWarning").addClass('ODRHidden');
+        HandleOversizedSearchKey(false);
 {% endif %}
 
 {% if intent == 'searching' and display_theme_warning %}

@@ -589,6 +589,22 @@
     }
 
     /**
+     * Having the oversized search key warning in the HTML causes problems when ODR randomly decides
+     * to not return CSS to an error response...
+     *
+     * @param {boolean} enable
+     */
+    function HandleOversizedSearchKey(enable = true) {
+        if ( enable ) {
+            if ( $("#ODRSearchKeyWarning").length == 0 )
+                $("#main").prepend('<div id="ODRSearchKeyWarning" class="pure-u-1">The amount of criteria in the current search has forced the use of a temporary URL.  This link should not be saved or shared as part of long-term use.</div>');
+        }
+        else {
+            $("#ODRSearchKeyWarning").remove();
+        }
+    }
+
+    /**
      * If the current page's content includes a dataTables.js instance (i.e. search result lists),
      * then expanding/shrinking the search sidebar requires that instance to redraw itself so it
      * will take up the correct amount of the page width.
