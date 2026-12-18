@@ -21,6 +21,16 @@
     'display_type': display_type,
 } %}
 
+{% set rendering_options = {
+    'is_top_level': is_top_level,
+    'is_link': is_link,
+    'display_type': display_type,
+    'multiple_allowed': multiple_allowed,
+    'collapsed': collapsed,
+    'context': 'display',
+    'is_datatype_admin': is_datatype_admin
+} %}
+
 {% for theme_element in theme.themeElements %}
 
     {% if theme_element.themeRenderPluginInstance is defined and theme_element.themeElementMeta.hidden == 0 %}
@@ -29,8 +39,6 @@
         {# theoretically should only be a single themeRenderPluginInstance, but be safe... #}
         {% set trpi = theme_element.themeRenderPluginInstance %}
         {% set current_rpi_target = trpi[0].renderPluginInstance.id %}
-
-        {% set rendering_options = {'is_top_level': is_top_level, 'is_link': is_link, 'display_type': display_type, 'multiple_allowed': multiple_allowed, 'context': 'display', 'is_datatype_admin': is_datatype_admin} %}
 
         {% set can_execute_plugin = false %}
         {% set render_plugin_instance = null %}
@@ -126,6 +134,7 @@
                                 'is_link': theme_datatype.is_link,
                                 'display_type': theme_datatype.display_type,
                                 'multiple_allowed': theme_datatype.display_type,
+                                'collapsed': theme_datatype.collapsed,
                             } %}
                         </div>
                     {% endif %}

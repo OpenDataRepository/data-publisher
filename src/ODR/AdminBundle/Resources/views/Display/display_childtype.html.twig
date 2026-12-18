@@ -1,5 +1,6 @@
 {% apply spaceless %}
 
+{% set NO_HEADER = constant('ODR\\AdminBundle\\Entity\\ThemeDataType::NO_HEADER') %}
 {% set TABLE_CONTENT = constant('ODR\\AdminBundle\\Entity\\ThemeDataType::DATATABLES_CONTENT') %}
 {% set TABLE_NO_HEADER = constant('ODR\\AdminBundle\\Entity\\ThemeDataType::DATATABLES_NO_HEADER_CONTENT') %}
 {% set DATATYPE_PLUGIN = constant('ODR\\AdminBundle\\Entity\\RenderPlugin::DATATYPE_PLUGIN') %}
@@ -21,6 +22,7 @@
     'is_link': is_link,
     'display_type': display_type,
     'multiple_allowed': multiple_allowed,
+    'collapsed': collapsed,
     'context': 'display',
     'is_datatype_admin': is_datatype_admin
 } %}
@@ -88,9 +90,11 @@
             'is_link': is_link,
             'display_type': display_type,
             'multiple_allowed': multiple_allowed,
+            'collapsed': collapsed,
         } %}
 
         {% if not (display_type == TABLE_CONTENT or display_type == TABLE_NO_HEADER) %}
+            {% set is_first_record = true %}
             {% for dr_id, datarecord in datarecord_array %}
 
                 {% include '@ODRAdmin/Display/accordion_header.html.twig' with {
@@ -98,10 +102,18 @@
                     'datatype': datatype,
 
                     'is_top_level': is_top_level,
-                    'display_type': display_type
-                } %}
+                    'is_link': is_link,
+                    'display_type': display_type,
+                    'multiple_allowed': multiple_allowed,
+                    'collapsed': collapsed,
 
-                <div class="ODRFieldArea accordion-content pure-u-1" id="FieldArea_{{ datarecord.id }}">
+                    'is_first_record': is_first_record,
+                } %}
+                {% set is_first_record = false %}
+
+                <div id="FieldArea_{{ datarecord.id }}"
+                     class="ODRFieldArea accordion-content pure-u-1 {% if collapsed == 1 and not (display_type == NO_HEADER or display_type == TABLE_NO_HEADER) %}ODRHidden{% endif %}"
+                >
                     {% include '@ODRAdmin/Display/display_childtype_fieldarea.html.twig' with {
                         'datatype_array': datatype_array,
                         'datarecord': datarecord,
@@ -120,6 +132,7 @@
                         'is_link': is_link,
                         'display_type': display_type,
                         'multiple_allowed': multiple_allowed,
+                        'collapsed': collapsed,
                     } %}
                 </div><!-- End of #FieldArea_{{ datarecord.id }} -->
             {% endfor %}
@@ -141,6 +154,7 @@
                 'is_link': is_link,
                 'display_type': display_type,
                 'multiple_allowed': multiple_allowed,
+                'collapsed': collapsed,
             } %}
         {% endif %}
 

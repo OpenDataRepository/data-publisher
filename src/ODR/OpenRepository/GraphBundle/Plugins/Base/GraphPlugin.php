@@ -29,7 +29,6 @@ use Pheanstalk\Pheanstalk;
 use Ramsey\Uuid\Uuid;
 use Symfony\Component\HttpFoundation\RequestStack;
 
-
 class GraphPlugin extends ODRGraphPlugin implements DatatypePluginInterface
 {
 
@@ -85,13 +84,7 @@ class GraphPlugin extends ODRGraphPlugin implements DatatypePluginInterface
 
 
     /**
-     * Returns whether the plugin can be executed in the current context.
-     *
-     * @param array $render_plugin_instance
-     * @param array $datatype
-     * @param array $rendering_options
-     *
-     * @return bool
+     * {@inheritDoc}
      */
     public function canExecutePlugin($render_plugin_instance, $datatype, $rendering_options)
     {
@@ -289,20 +282,7 @@ class GraphPlugin extends ODRGraphPlugin implements DatatypePluginInterface
 
 
     /**
-     * Executes the Graph Plugin on the provided datarecords
-     *
-     * @param array $datarecords
-     * @param array $datatype
-     * @param array $render_plugin_instance
-     * @param array $theme_array
-     * @param array $rendering_options
-     * @param array $parent_datarecord
-     * @param array $datatype_permissions
-     * @param array $datafield_permissions
-     * @param array $token_list
-     *
-     * @return string
-     * @throws \Exception
+     * {@inheritDoc}
      */
     public function execute($datarecords, $datatype, $render_plugin_instance, $theme_array, $rendering_options, $parent_datarecord = [], $datatype_permissions = [], $datafield_permissions = [], $token_list = [])
     {
@@ -548,6 +528,7 @@ class GraphPlugin extends ODRGraphPlugin implements DatatypePluginInterface
                 'is_link' => $rendering_options['is_link'],
                 'display_type' => $rendering_options['display_type'],
                 'multiple_allowed' => $rendering_options['multiple_allowed'],
+                'collapsed' => $rendering_options['collapsed'],
                 'display_graph' => $display_graph,
 
                 'is_datatype_admin' => $is_datatype_admin,

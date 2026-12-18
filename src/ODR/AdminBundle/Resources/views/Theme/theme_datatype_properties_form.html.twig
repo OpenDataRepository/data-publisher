@@ -20,13 +20,27 @@
                 {{ form_widget(theme_datatype_form.display_type,
                     {
                         'attr': {
-                        'class': 'pure-u-1 ODRSelect',
-                        'data-error-type': 'inline'
-                    }
+                            'class': 'pure-u-1 ODRSelect',
+                            'data-error-type': 'inline'
+                        }
                     })
                 }}
                 </span>
             </div>
+
+            {% if not is_top_level %}
+            <div class="pure-control-group">
+                <label for="{{ theme_datatype_form.collapsed.vars.id }}">
+                    {{ theme_datatype_form.collapsed.vars.label }}
+                </label>
+                {{ form_errors(theme_datatype_form.collapsed) }}
+                {{ form_widget(theme_datatype_form.collapsed, {
+                    'attr': {
+                        'style': 'width:auto'
+                    }
+                }) }}
+            </div>
+            {% endif %}
         </div>
 
         {{ form_rest(theme_datatype_form) }}

@@ -16,6 +16,7 @@ namespace ODR\OpenRepository\GraphBundle\Plugins\Metadata;
 // ODR
 use ODR\OpenRepository\GraphBundle\Plugins\DatatypePluginInterface;
 // Symfony
+
 class AHEDPropertiesCorePlugin implements DatatypePluginInterface
 {
 
@@ -24,19 +25,15 @@ class AHEDPropertiesCorePlugin implements DatatypePluginInterface
      *
      * @param \Twig\Environment $templating
      */
-    public function __construct(private readonly \Twig\Environment $templating)
-    {
+    public function __construct(
+        private readonly \Twig\Environment $templating
+    ) {
+
     }
 
 
     /**
-     * Returns whether the plugin can be executed in the current context.
-     *
-     * @param array $render_plugin_instance
-     * @param array $datatype
-     * @param array $rendering_options
-     *
-     * @return bool
+     * {@inheritDoc}
      */
     public function canExecutePlugin($render_plugin_instance, $datatype, $rendering_options)
     {
@@ -55,20 +52,7 @@ class AHEDPropertiesCorePlugin implements DatatypePluginInterface
 
 
     /**
-     * Executes the AHEDPropertiesCore Plugin on the provided datarecords
-     *
-     * @param array $datarecords
-     * @param array $datatype
-     * @param array $render_plugin_instance
-     * @param array $theme_array
-     * @param array $rendering_options
-     * @param array $parent_datarecord
-     * @param array $datatype_permissions
-     * @param array $datafield_permissions
-     * @param array $token_list
-     *
-     * @return string
-     * @throws \Exception
+     * {@inheritDoc}
      */
     public function execute($datarecords, $datatype, $render_plugin_instance, $theme_array, $rendering_options, $parent_datarecord = [], $datatype_permissions = [], $datafield_permissions = [], $token_list = [])
     {
@@ -105,6 +89,8 @@ class AHEDPropertiesCorePlugin implements DatatypePluginInterface
                     'is_top_level' => $rendering_options['is_top_level'],
                     'is_link' => $rendering_options['is_link'],
                     'display_type' => $rendering_options['display_type'],
+                    'multiple_allowed' => $rendering_options['multiple_allowed'],
+                    'collapsed' => $rendering_options['collapsed'],
 
                     'token_list' => $token_list,
                 ]

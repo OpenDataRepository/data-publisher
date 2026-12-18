@@ -1147,6 +1147,7 @@ class ODRRenderService
         $is_link = 0;
         $display_type = 0;
         $multiple_allowed = 0;
+        $collapsed = 0;
 
         $tdt = null;
         foreach ($theme_array[$parent_theme->getId()]['themeElements'] as $num => $te) {
@@ -1157,6 +1158,7 @@ class ODRRenderService
                     $is_link = $tdt['is_link'];
                     $display_type = $tdt['display_type'];
                     $multiple_allowed = $tdt['multiple_allowed'];
+                    $collapsed = $tdt['collapsed'];
                 }
             }
         }
@@ -1185,6 +1187,7 @@ class ODRRenderService
             'is_link' => $is_link,
             'display_type' => $display_type,
             'multiple_allowed' => $multiple_allowed,
+            'collapsed' => $collapsed,
             'edit_behavior' => $edit_behavior,
         ];
 

@@ -2,8 +2,18 @@
 
 {% set ACCORDION_HEADER = constant('ODR\\AdminBundle\\Entity\\ThemeDataType::ACCORDION_HEADER') %}
 
+{% set can_collapse = true %}
+{% if no_collapse is defined and no_collapse == 1 %}
+    {% set can_collapse = false %}
+{% endif %}
+
 {% if is_top_level == 0 and display_type == ACCORDION_HEADER %}     {# unlike edit page, don't want list display_type here #}
-    <h3 class="ui-accordion-header ui-helper-reset ui-state-default ui-state-active" role="tab" aria-expanded="true" aria-selected="true" tabindex="0">
+    <h3 class="ui-accordion-header ui-helper-reset ui-state-default ui-state-active {% if can_collapse and collapsed == 1 and not is_first_record %}ODRHidden{% endif %}"
+        role="tab" aria-expanded="true" aria-selected="true" tabindex="0">
+
+        {% if can_collapse and is_first_record %}
+        <i class="ODRAccordionCollapse fa {% if collapsed == 0 %}fa-caret-down{% else %}fa-caret-right{% endif %}"></i>
+        {% endif %}
 
         <a class="ODRRecordName" data-parent-name="{{ datatype.dataTypeMeta.shortName }}">
         {% if datarecord.nameField_value != datarecord.id %}
