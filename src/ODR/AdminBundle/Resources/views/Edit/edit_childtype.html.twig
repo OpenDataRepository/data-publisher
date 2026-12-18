@@ -1,5 +1,8 @@
 {% apply spaceless %}
 
+{% set NO_HEADER = constant('ODR\\AdminBundle\\Entity\\ThemeDataType::NO_HEADER') %}
+{% set TABLE_CONTENT = constant('ODR\\AdminBundle\\Entity\\ThemeDataType::DATATABLES_CONTENT') %}
+{% set TABLE_NO_HEADER = constant('ODR\\AdminBundle\\Entity\\ThemeDataType::DATATABLES_NO_HEADER_CONTENT') %}
 {% set DATATYPE_PLUGIN = constant('ODR\\AdminBundle\\Entity\\RenderPlugin::DATATYPE_PLUGIN') %}
 
 {% set datatype = datatype_array[target_datatype_id] %}
@@ -16,6 +19,7 @@
     'is_link': is_link,
     'display_type': display_type,
     'multiple_allowed': multiple_allowed,
+    'collapsed': collapsed,
     'context': 'edit',
     'is_datatype_admin': is_datatype_admin,
     'edit_shows_all_fields': edit_shows_all_fields,
@@ -65,6 +69,7 @@
             'is_link': is_link,
             'display_type': display_type,
             'multiple_allowed': multiple_allowed,
+            'collapsed': collapsed,
             'edit_behavior': edit_behavior,
         } %}
 
@@ -86,13 +91,17 @@
                 'is_link': is_link,
                 'display_type': display_type,
                 'multiple_allowed': multiple_allowed,
+                'collapsed': collapsed,
                 'edit_behavior': edit_behavior,
 
                 'is_first_record': is_first_record,
             } %}
             {% set is_first_record = false %}
 
-            <div class="ODRFieldArea accordion-content pure-u-1{% if dr_is_fake %} ODRFakeRecord{% endif %}" id="FieldArea_{{ datarecord.id }}">
+            <div id="FieldArea_{{ datarecord.id }}"
+                 class="ODRFieldArea accordion-content pure-u-1 {% if not dr_is_fake and collapsed == 1 and not (display_type == NO_HEADER or display_type == TABLE_NO_HEADER) %}ODRHidden{% endif %}
+                    {% if dr_is_fake %} ODRFakeRecord{% endif %}"
+            >
                 {% include '@ODRAdmin/Edit/edit_childtype_fieldarea.html.twig' with {
                     'datatype_array': datatype_array,
                     'datarecord': datarecord,
@@ -111,6 +120,7 @@
                     'is_link': is_link,
                     'display_type': display_type,
                     'multiple_allowed': multiple_allowed,
+                    'collapsed': collapsed,
                     'edit_behavior': edit_behavior,
 
                     'token_list': token_list,

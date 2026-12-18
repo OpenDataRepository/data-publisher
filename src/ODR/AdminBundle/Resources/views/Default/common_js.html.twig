@@ -589,6 +589,22 @@
     }
 
     /**
+     * Having the oversized search key warning in the HTML causes problems when ODR randomly decides
+     * to not return CSS to an error response...
+     *
+     * @param {boolean} enable
+     */
+    function HandleOversizedSearchKey(enable = true) {
+        if ( enable ) {
+            if ( $("#ODRSearchKeyWarning").length == 0 )
+                $("#main").prepend('<div id="ODRSearchKeyWarning" class="pure-u-1">The amount of criteria in the current search has forced the use of a temporary URL.  This link should not be saved or shared as part of long-term use.</div>');
+        }
+        else {
+            $("#ODRSearchKeyWarning").remove();
+        }
+    }
+
+    /**
      * If the current page's content includes a dataTables.js instance (i.e. search result lists),
      * then expanding/shrinking the search sidebar requires that instance to redraw itself so it
      * will take up the correct amount of the page width.
@@ -768,7 +784,31 @@
     function setupAccordions() {
         // Setup click handlers for Accordions
         $(".ODRFormAccordion").children("h3").each(function() {
+
+            $(this).children('i.ODRAccordionCollapse').unbind('click').click(function(event) {
+                event.stopImmediatePropagation();
+
+                if ( $(this).hasClass('fa-caret-down') ) {
+                    // currently open
+                    $(this).removeClass('fa-caret-down').addClass('fa-caret-right');
+                    $(this).parent().parent().children().not(':first').addClass('ODRHidden');
+                }
+                else {
+                    // currently closed
+                    $(this).removeClass('fa-caret-right').addClass('fa-caret-down');
+                    $(this).parent().parent().children('h3').removeClass('ODRHidden');
+                    if ( $(this).parent().parent().children('.ODRAccordionSelected').length > 0 )
+                        $(this).parent().parent().children('.ODRAccordionSelected').click();
+                    else
+                        $(this).parent().click();
+                }
+            });
+
             $(this).unbind('click').click(function() {
+                // If the accordion is collapsed, ignore a click event on the accordion itself
+                if ( $(this).parent().children('h3').first().children('i.ODRAccordionCollapse').hasClass('fa-caret-right') )
+                    return false;
+
                 // When a header is clicked, hide each of the content divs
                 $(this).parent().children(".accordion-content").each(function() {
                     if ( !$(this).hasClass('ODRHidden') ) {
@@ -780,47 +820,17 @@
 
                 // After that, show the selected content div
                 $(this).next().removeClass('ODRHidden').fadeIn();
-                {# ODR_scrollIntoView( $(this).next() ); #}
+                // ODR_scrollIntoView( $(this).next() );
                 $(this).addClass('ODRAccordionSelected');
 
                 setupAccordionHighlights();
                 // Resize any elements that were revealed
                 onWindowResize();
             });
-        });
 
-        // Setup Accordion
-        $(".ODRChildDatatype").each(function() {
-            var prev_selection = false;
-            // console.log( 'child_datatype_id ' + $(this).attr('id') );
-
-            // ...hide all but the first accordion entries
-            $(this).children().children(".ODRFormAccordion").children("h3").each(function() {
-                if ( !$(this).hasClass("ODRAccordionSelected") ) {
-                    // Ensure that all child/linked records are hidden, unless user has already
-                    //  selected one of them
-                    $(this).next().addClass('ODRHidden');
-                    // console.log( '.ODRChildDatatype: hiding ', $(this).next() );
-                }
-                else {
-                    // User already selected a child/linked record for this child/linked datatype
-                    prev_selection = true;
-                }
-            });
-
-            // If the user hadn't selected a child/linked record for this child/linked datatype...
-            if ( !prev_selection ) {
-                // ...then hide all the child/linked records except the first
-                $(this).children().children(".ODRFormAccordion").children("h3").each(function(index,elem) {
-                    if ( index === 0 ) {
-                        // console.log('showing: ', $(elem).next());
-                        $(elem).next().removeClass('ODRHidden');
-                    }
-                    else {
-                        // console.log('hiding: ', $(elem).next());
-                        $(elem).next().addClass('ODRHidden');
-                    }
-                });
+            // Hide records which don't belong to the first accordion
+            if ( $(this).index() != 0 ) {
+                $(this).next().addClass('ODRHidden');
             }
         });
 
@@ -829,9 +839,28 @@
             // Tabs are stored a level below the tab accordion
             var wrapper_div = $(this);
             var tab_div = $(wrapper_div).children(".ODRTabButtonHeader").first();  // should only be one tab div here
+            var collapse_icon = $(this).children('h3').children('i.ODRAccordionCollapse');
 
             // Need to check whether a tab was already selected...
             var prev_selection = false;
+
+            $(collapse_icon).unbind('click').click(function() {
+                if ( $(this).hasClass('fa-caret-down') ) {
+                    // currently open
+                    $(this).removeClass('fa-caret-down').addClass('fa-caret-right');
+                    $(tab_div).addClass('ODRHidden');
+                    $(wrapper_div).children('.accordion-content').addClass('ODRHidden');
+                }
+                else {
+                    // currently closed
+                    $(this).removeClass('fa-caret-right').addClass('fa-caret-down');
+                    $(tab_div).removeClass('ODRHidden');
+                    if ( $(tab_div).children('button.pure-button-active').length > 0 )
+                        $(tab_div).children('button.pure-button-active').click();
+                    else
+                        $(tab_div).children('button').first().click();
+                }
+            });
 
             // Ensure click handlers are attached to all the buttons in this tab div
             $(tab_div).children(".ODRTabButton").each(function() {
@@ -867,7 +896,7 @@
             });
 
             // If a tab hasn't already been selected...
-            if (!prev_selection) {
+            if ( !prev_selection && $(collapse_icon).hasClass('fa-caret-down') ) {
                 // ...ensure the first tab is marked as "active"...
                 $(tab_div).children(".ODRTabButton").first().addClass('pure-button-active');
 
@@ -884,22 +913,42 @@
         $(".ODRDropdownAccordion").each(function() {
             // console.log('in .ODRDropdownAccordion for ' + $(this).parent().attr('id') );
 
-            // Hide all content divs except the first
             var wrapper_div = $(this);
-            $(wrapper_div).children(".accordion-content").each(function(index,elem) {
-                if ( index > 0 ) {
-                    $(elem).addClass('ODRHidden');
-                    // console.log( '.ODRDropdownAccordion: hiding child ' + index, $(elem) );
+            var collapse_icon = $(this).children('h3').children('i.ODRAccordionCollapse');
+            var select = $(wrapper_div).children('h3').children("span.AccordionSelect").children('select');
+
+            $(collapse_icon).unbind('click').click(function() {
+                if ( $(this).hasClass('fa-caret-down') ) {
+                    // currently open
+                    $(this).removeClass('fa-caret-down').addClass('fa-caret-right');
+                    $(wrapper_div).children('.accordion-content').addClass('ODRHidden');
                 }
                 else {
-                    $(elem).removeClass('ODRHidden');
-                    // console.log( '.ODRDropdownAccordion: showing child ' + index, $(elem) );
+                    // currently closed
+                    $(this).removeClass('fa-caret-right').addClass('fa-caret-down');
+                    $(select).change();
                 }
             });
 
+            if ( $(collapse_icon).hasClass('fa-caret-down') ) {
+                // Hide all content divs except the first
+                $(wrapper_div).children(".accordion-content").each(function(index,elem) {
+                    if ( index > 0 ) {
+                        $(elem).addClass('ODRHidden');
+                        // console.log( '.ODRDropdownAccordion: hiding child ' + index, $(elem) );
+                    }
+                    else {
+                        $(elem).removeClass('ODRHidden');
+                        // console.log( '.ODRDropdownAccordion: showing child ' + index, $(elem) );
+                    }
+                });
+            }
+
             // Attach the click handler to this dropdown
-            var select = $(wrapper_div).children('h3').children("span.AccordionSelect").children('select');
             $(select).unbind('change').change(function() {
+                // If the dropdown is changed, then ensure the div isn't collapsed
+                $(collapse_icon).removeClass('fa-caret-right').addClass('fa-caret-down');
+
                 // Store which content div should be selected
                 var selected_dr = "FieldArea_" + $(this).val();
 
@@ -918,6 +967,28 @@
                 // Resize any elements that were revealed
                 setupAccordionHighlights();
                 onWindowResize();
+            });
+        });
+
+        // Setup List/Table
+        $(".ODRListDisplayHeader").each(function() {
+            // console.log('in .ODRListDisplayHeader for ' + $(this).parent().attr('id') );
+
+            $(this).children('i.ODRAccordionCollapse').unbind('click').click(function() {
+                var parent = $(this).parent().parent();
+
+                if ( $(this).hasClass('fa-caret-down') ) {
+                    // currently open
+                    $(this).removeClass('fa-caret-down').addClass('fa-caret-right');
+                    $(parent).children('.ODRListHeader').addClass('ODRHidden');  // edit mode
+                    $(parent).children('.accordion-content').addClass('ODRHidden');
+                }
+                else {
+                    // currently closed
+                    $(this).removeClass('fa-caret-right').addClass('fa-caret-down');
+                    $(parent).children('.ODRListHeader').removeClass('ODRHidden');  // edit mode
+                    $(parent).children('.accordion-content').removeClass('ODRHidden');
+                }
             });
         });
     }

@@ -2324,7 +2324,31 @@ h3 .DatatypeTools,
     border-radius: 6px;
 }
 
+.ODRAccordionWrapper {
+    /* margin: 5px 5px 20px; */
+}
+.ODRAccordionWrapper > h3 {
+    /*padding: 12px 8px 12px 8px;*/
+    padding: 12px 8px 12px 12px;
+    cursor: pointer;
+}
+.ODRAccordionWrapper > div {
+    margin-top: 4px;
+}
+
+.ODRListDisplayHeader {
+    padding: 12px 8px 12px 12px;
+}
+
+.ODRAccordionCollapse {
+    cursor: pointer;
+    position: relative;
+    left: -5px;
+}
+
 .ODRListHeader {
+    padding-left: 24px;
+    margin-top: 0.4em;
     height: 44px;
 }
 .ODRListHeader .ODRRecordName {
@@ -2528,7 +2552,7 @@ h3 .DatatypeTools,
 .ui-accordion-header {
     line-height: 24px;
     font-weight: bold;
-    padding-left: 8px;
+    /*padding-left: 8px;*/
 }
 
 .ui-icon {
@@ -2864,17 +2888,6 @@ form .row {
     padding: 3px;
 }
 
-.ODRAccordionWrapper {
-    /* margin: 5px 5px 20px; */
-}
-.ODRAccordionWrapper > h3 {
-    padding: 12px 8px 12px 16px;
-    cursor: pointer;
-}
-.ODRAccordionWrapper > div {
-    margin-top: 4px;
-}
-
 .ODRDataType {
     /*margin-top: 30px;*/
 }
@@ -3090,13 +3103,6 @@ a.ui-button:active,
     padding-left: 0.8em;
     padding-top: 0.6em;
     padding-bottom: 0.6em;
-}
-
-.ODRListDisplayHeader {
-    padding-left: 1.4em;
-    padding-top: 0.8em;
-    padding-bottom: 0.8em;
-    margin-bottom: 0.4em;
 }
 
 .ODRInputError {

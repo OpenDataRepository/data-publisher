@@ -39,6 +39,7 @@ is_link: {% if is_link == 1 %}yes{% else %}no{%endif %}<br>
         'is_link': is_link,
         'display_type': display_type,
         'multiple_allowed': multiple_allowed,
+        'collapsed': collapsed,
     } %}
 {% else %}  {# is_link == 1 or can_edit_child_record #}
     {% include '@ODRAdmin/Edit/edit_childtype.html.twig' with {
@@ -58,6 +59,7 @@ is_link: {% if is_link == 1 %}yes{% else %}no{%endif %}<br>
         'is_link': is_link,
         'display_type': display_type,
         'multiple_allowed': multiple_allowed,
+        'collapsed': collapsed,
         'edit_behavior': edit_behavior,
 
         'token_list': token_list,

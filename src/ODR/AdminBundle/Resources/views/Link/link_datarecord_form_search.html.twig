@@ -175,9 +175,9 @@
         $("#TextResults_search").children('thead').children('tr').prepend('<th rowspan="1" colspan="1">Link to this record</th>');
 
 {% if is_oversized_search_key %}
-        $("#ODRSearchKeyWarning").removeClass('ODRHidden');
+        HandleOversizedSearchKey(true);
 {% else %}
-        $("#ODRSearchKeyWarning").addClass('ODRHidden');
+        HandleOversizedSearchKey(false);
 {% endif %}
     });
 </script>

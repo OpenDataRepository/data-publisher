@@ -48,6 +48,7 @@ use ODR\AdminBundle\Component\Service\ThemeInfoService;
 use Symfony\Component\Form\FormError;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+
 class ThemeController extends ODRCustomController
 {
 
@@ -1920,9 +1921,9 @@ class ThemeController extends ODRCustomController
                 throw new ODRForbiddenException();
             // --------------------
 
-            // Might be useful in the future...
+            // ...I think this is pretty much guaranteed to be false
             $is_top_level = true;
-            if ( $child_datatype->getId() !== $child_datatype->getGrandparent()->getId() )
+            if ( $theme_element->getTheme()->getDataType()->getId() !== $child_datatype->getId() )
                 $is_top_level = false;
 
             // Create the ThemeDatatype form object
@@ -1942,6 +1943,8 @@ class ThemeController extends ODRCustomController
                 [
                     'theme_datatype' => $theme_datatype,
                     'theme_datatype_form' => $theme_datatype_form,
+
+                    'is_top_level' => $is_top_level,
                 ]
             );
         }
@@ -2042,9 +2045,9 @@ class ThemeController extends ODRCustomController
                 ['ancestor' => $parent_datatype->getId(), 'descendant' => $child_datatype->getId()]
             );
 
-            // Might be useful in the future...
+            // ...I think this is pretty much guaranteed to be false
             $is_top_level = true;
-            if ( $child_datatype->getId() !== $child_datatype->getGrandparent()->getId() )
+            if ( $theme_element->getTheme()->getDataType()->getId() !== $child_datatype->getId() )
                 $is_top_level = false;
 
             // Create the ThemeDatatype form object
@@ -2064,6 +2067,7 @@ class ThemeController extends ODRCustomController
                     // Save all changes made via the form
                     $properties = [
                         'display_type' => $submitted_data->getDisplayType(),
+                        'collapsed' => $submitted_data->getCollapsed(),
                     ];
                     $entity_modify_service->updateThemeDatatype($user, $theme_datatype, $properties);
 

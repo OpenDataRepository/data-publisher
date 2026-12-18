@@ -24,8 +24,8 @@ use Symfony\Component\Form\AbstractType;
 use Symfony\Component\Form\FormBuilderInterface;
 use Symfony\Component\OptionsResolver\OptionsResolver;
 // Symfony Form classes
+use Symfony\Component\Form\Extension\Core\Type\CheckboxType;
 use Symfony\Component\Form\Extension\Core\Type\ChoiceType;
-
 
 class UpdateThemeDatatypeForm extends AbstractType
 {
@@ -69,6 +69,17 @@ class UpdateThemeDatatypeForm extends AbstractType
                 'placeholder' => false
             ]
         );
+
+        if ( !$is_top_level ) {
+            $builder->add(
+                'collapsed',
+                CheckboxType::class,
+                [
+                    'required' => true,
+                    'label' => 'Starts collapsed?'
+                ]
+            );
+        }
     }
 
 

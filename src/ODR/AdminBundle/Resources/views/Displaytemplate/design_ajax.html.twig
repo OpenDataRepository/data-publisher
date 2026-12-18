@@ -3006,6 +3006,16 @@
                 SaveThemeDatatypeProperties(theme_element_id, datatype_id);
             });
         });
+
+        tdf_otdpf.find(":checkbox").each(function() {
+            var id_data = tdf_otdpf.attr('id').split(/_/);
+            var theme_element_id = id_data[1];
+            var datatype_id = id_data[2];
+
+            $(this).unbind('change').change(function() {
+                SaveThemeDatatypeProperties(theme_element_id, datatype_id);
+            });
+        });
     }
 
     /**

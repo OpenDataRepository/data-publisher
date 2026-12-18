@@ -998,6 +998,7 @@ class CloneThemeService
             $new_theme_datatype = new ThemeDataType();
             $new_theme_datatype->setHidden(0);
             $new_theme_datatype->setDisplayType(ThemeDataType::ACCORDION_HEADER);
+            $new_theme_datatype->setCollapsed(false);
 
             $logger_msg = 'created new';
         }

@@ -38,10 +38,16 @@
     {% endif %}
 {% endif %}
 
+{% set can_collapse = true %}
+{% if no_collapse is defined and no_collapse == 1 %}
+    {% set can_collapse = false %}
+{% endif %}
+
 {% if is_top_level or display_type == ACCORDION_HEADER or display_type == NO_HEADER or display_type == TABLE_NO_HEADER %}
     <div class="ODRAccordionWrapper ODRFormAccordion">
     {% if datarecord_list|length == 0 and is_top_level == 0 %}    {# only display something here when there are no child datarecords for this datatype #}
         <h3 class="ui-accordion-header ui-helper-reset ui-state-default ui-state-active ui-corner-top" role="tab" aria-expanded="true" aria-selected="true" tabindex="0">
+            {% if can_collapse and (context == 'display' or context == 'edit') %}<i class="ODRAccordionCollapse fa {% if collapsed == 0 %}fa-caret-down{% else %}fa-caret-right{% endif %}"></i>{% endif %}
             <a>{{ datatype.dataTypeMeta.shortName }}</a>
 
             {% if context == 'edit' %}
@@ -91,6 +97,7 @@
 {% elseif display_type == TABBED_HEADER %}
     <div class="ODRAccordionWrapper ODRTabAccordion">
         <h3 class="ui-accordion-header ui-helper-reset ui-state-default ui-state-active ui-corner-top" role="tab" aria-expanded="true" aria-selected="true" tabindex="0">
+            {% if can_collapse and (context == 'display' or context == 'edit') %}<i class="ODRAccordionCollapse fa {% if collapsed == 0 %}fa-caret-down{% else %}fa-caret-right{% endif %}"></i>{% endif %}
             <a>{{ datatype.dataTypeMeta.shortName }}</a>
 
             {% if context == 'edit' and (multiple_allowed == 1 or datarecord_list|length == 0) %}
@@ -134,7 +141,7 @@
         </h3>
 
         {% if datarecord_list|length > 0 %}
-        <div class="pure-u-1 ODRTabButtonHeader">
+        <div class="pure-u-1 ODRTabButtonHeader {% if can_collapse and collapsed == 1 %}ODRHidden{% endif %}">
         {% for num, datarecord in datarecord_list %}
             {% set datarecord_is_fake = false %}
             {% if datarecord.is_fake is defined and datarecord.is_fake == true %}
@@ -157,6 +164,7 @@
 {% elseif display_type == DROPDOWN_HEADER %}
     <div class="ODRAccordionWrapper ODRDropdownAccordion">
         <h3 class="ui-accordion-header ui-helper-reset ui-state-default ui-state-active ui-corner-top" role="tab" aria-expanded="true" aria-selected="true" tabindex="0">
+            {% if can_collapse and (context == 'display' or context == 'edit') %}<i class="ODRAccordionCollapse fa {% if collapsed == 0 %}fa-caret-down{% else %}fa-caret-right{% endif %}"></i>{% endif %}
             <a>{{ datatype.dataTypeMeta.shortName }}</a>
 
             {% if context == 'edit' and (multiple_allowed == 1 or datarecord_list|length == 0) %}
@@ -221,6 +229,7 @@
 {% elseif display_type == LIST_HEADER or display_type == TABLE_CONTENT %}  {# list/table display_type #}
     {# just a header here...accordion_footer.html.twig doesn't need a closing tag #}
     <h3 class="ODRListDisplayHeader ui-accordion-header ui-helper-reset ui-state-default ui-state-active" role="tab" aria-expanded="true" aria-selected="true" tabindex="0">
+        {% if can_collapse and (context == 'display' or context == 'edit') %}<i class="ODRAccordionCollapse fa {% if collapsed == 0 %}fa-caret-down{% else %}fa-caret-right{% endif %}"></i>{% endif %}
         <a>{{ datatype.dataTypeMeta.shortName }}</a>
 
         {% if context == 'edit' and (multiple_allowed == 1 or datarecord_list|length == 0) %}

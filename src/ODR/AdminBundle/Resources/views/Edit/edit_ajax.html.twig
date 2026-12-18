@@ -77,9 +77,9 @@ $(function() {
     onWindowResize();
 
 {% if is_oversized_search_key %}
-    $("#ODRSearchKeyWarning").removeClass('ODRHidden');
+    HandleOversizedSearchKey(true);
 {% else %}
-    $("#ODRSearchKeyWarning").addClass('ODRHidden');
+    HandleOversizedSearchKey(false);
 {% endif %}
 
     // Setup any image galleries in linked datarecords

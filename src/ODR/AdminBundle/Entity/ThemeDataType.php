@@ -80,6 +80,11 @@ class ThemeDataType
     private $hidden;
 
     /**
+     * @var boolean
+     */
+    private $collapsed;
+
+    /**
      * @var \DateTime
      */
     private $created;
@@ -182,6 +187,30 @@ class ThemeDataType
     public function getHidden()
     {
         return $this->hidden;
+    }
+
+    /**
+     * Set collapsed
+     *
+     * @param boolean $collapsed
+     *
+     * @return ThemeDataType
+     */
+    public function setCollapsed($collapsed)
+    {
+        $this->collapsed = $collapsed;
+
+        return $this;
+    }
+
+    /**
+     * Get collapsed
+     *
+     * @return boolean
+     */
+    public function getCollapsed()
+    {
+        return $this->collapsed;
     }
 
     /**

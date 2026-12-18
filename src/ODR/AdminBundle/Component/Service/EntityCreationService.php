@@ -2842,6 +2842,7 @@ class EntityCreationService
 
         $theme_datatype->setHidden(0);
         $theme_datatype->setDisplayType(ThemeDataType::ACCORDION_HEADER);
+        $theme_datatype->setCollapsed(false);
 
         $theme_datatype->setCreated($created);
         $theme_datatype->setUpdated($created);

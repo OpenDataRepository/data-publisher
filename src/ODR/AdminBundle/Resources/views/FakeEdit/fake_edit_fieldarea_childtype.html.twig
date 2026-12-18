@@ -41,6 +41,7 @@ is_link: {% if is_link == 1 %}yes{% else %}no{%endif %}<br>
         'is_link': is_link,
         'display_type': display_type,
         'multiple_allowed': multiple_allowed,
+        'collapsed': 0,
     } %}
 {% else %}  {# is_link == 1 or can_edit_child_record #}
     {% include '@ODRAdmin/FakeEdit/fake_edit_childtype.html.twig' with {
@@ -59,6 +60,7 @@ is_link: {% if is_link == 1 %}yes{% else %}no{%endif %}<br>
         'is_link': is_link,
         'display_type': display_type,
         'multiple_allowed': multiple_allowed,
+        'collapsed': 0,
 
         'token_list': token_list,
         'insert_fake_datarecord': insert_fake_datarecord,

@@ -47,15 +47,24 @@
     {% set datarecord_is_fake = true %}
 {% endif %}
 
+{% set can_collapse = true %}
+{% if no_collapse is defined and no_collapse == 1 %}
+    {% set can_collapse = false %}
+{% endif %}
+
 {# The TABBED_HEADER and DROPDOWN_HEADER display_types have already been handled in Default::fieldarea_header.html.twig #}
 {% if is_top_level == 0 and not (display_type == TABBED_HEADER or display_type == DROPDOWN_HEADER) %}
-<h3 class="{% if display_type == LIST_HEADER or display_type == TABLE_CONTENT %}ODRListHeader {% endif %}ui-accordion-header ui-helper-reset ui-state-default ui-state-active ui-corner-top"
+<h3 class="{% if display_type == LIST_HEADER or display_type == TABLE_CONTENT %}ODRListHeader {% endif %}
+        ui-accordion-header ui-helper-reset ui-state-default ui-state-active ui-corner-top
+        {% if can_collapse and collapsed == 1 and (display_type == LIST_HEADER or display_type == TABLE_CONTENT or (display_type == ACCORDION_HEADER and not is_first_record)) %}ODRHidden{% endif %}"
     role="tab" aria-expanded="true" aria-selected="true" tabindex="0">
 
     {% if datarecord_is_fake %}
     <i class="fa fa-lg fa-hourglass-half Pointer tooltip ODRInlineLink_icon"
        title="This is a temporary record..."
     ></i>
+    {% elseif can_collapse and is_first_record and display_type == ACCORDION_HEADER %}  {# don't want the collapse icon on individual list/table records... #}
+    <i class="ODRAccordionCollapse fa {% if collapsed == 0 %}fa-caret-down{% else %}fa-caret-right{% endif %}"></i>
     {% endif %}
 
     <a class="ODRRecordName" data-parent-name="{{ datatype.dataTypeMeta.shortName }}">

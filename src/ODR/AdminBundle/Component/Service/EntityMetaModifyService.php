@@ -2853,6 +2853,7 @@ class EntityMetaModifyService
         $changes_made = false;
         $existing_values = [
             'display_type' => $theme_datatype->getDisplayType(),
+            'collapsed' => $theme_datatype->getCollapsed(),
         ];
         foreach ($existing_values as $key => $value) {
             if ( isset($properties[$key]) && $properties[$key] != $value )
@@ -2886,8 +2887,10 @@ class EntityMetaModifyService
 
 
         // Set any new properties
-        if (isset($properties['display_type']))
+        if ( isset($properties['display_type']) )
             $new_theme_datatype->setDisplayType( $properties['display_type'] );
+        if ( isset($properties['collapsed']) )
+            $new_theme_datatype->setCollapsed( $properties['collapsed'] );
 
         $new_theme_datatype->setUpdated($created);
         $new_theme_datatype->setUpdatedBy($user);
