@@ -1,5 +1,13 @@
 {% apply spaceless %}
 
+{% set has_sortfields = false %}
+{% for dt_id,dt_data in available_sortfields %}
+    {% if dt_data['datafields']|length > 0 %}
+        {% set has_sortfields = true %}
+    {% endif %}
+{% endfor %}
+
+{% if has_sortfields %}
 <form id="ODRShortResultsSortForm">
     <input type="hidden" name="odr_tab_id" value="{{ odr_tab_id }}" />
     <input type="hidden" name="datatype_id" value="{{ datatype_id }}" />
@@ -32,5 +40,6 @@
         <div class="pure-u-1-24"></div>
     </fieldset>
 </form>
+{% endif %}
 
 {% endapply %}
