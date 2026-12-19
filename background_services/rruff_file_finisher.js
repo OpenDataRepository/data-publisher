@@ -88,6 +88,9 @@ async function app() {
                             file_objects['powder/xy_processed'] = 'powder/XY_Processed.zip';
                             file_objects['powder/xy_raw'] = 'powder/XY_RAW.zip';
 
+                            // Hi-Res sample photos: JPEGs, public, one folder per RRUFF ID inside
+                            file_objects['hi_res_photos/jpeg'] = 'hi_res_photos/Hi-Res_JPEG.zip';
+
                             if(data._files_done) {
                                 // An earlier attempt already zipped the files, then lost its connection
                                 //  before marking the job complete
@@ -103,9 +106,12 @@ async function app() {
                                         && !isEmpty(dir_path)
                                     ) {
                                         console.log('Zip Start: ', new Date().toISOString() );
+                                        // zip won't create the archive's folder
+                                        fs.mkdirSync(require('path').dirname(file_name), { recursive: true });
                                         // && fs.lstatSync(dir_path).isDirectory()
                                         try {
-                                            await execSync('zip -FSr ' + file_name  + ' *', {
+                                            // -x: never put a half-downloaded .part file in an archive
+                                            await execSync('zip -FSr ' + file_name  + ' * -x "*.part"', {
                                                 cwd: dir_path,
                                                 stdio: 'ignore'
                                             });
@@ -119,6 +125,16 @@ async function app() {
                                     }
                                 }
                             }
+                            // Hi-Res Photoshop files: PRIVATE (most aren't public), one archive
+                            //  per RRUFF ID group -- hi_res_photoshop/R0605/... becomes
+                            //  Hi-Res_Photoshop_R0605.zip, 4-16 GB each -- outside the web root
+                            if(!data._files_done) {
+                                zipHiResPhotoshop(
+                                    base_path + '/hi_res_photoshop',
+                                    '/home/rruff/data-publisher/app/rruff_private_archives/hi_res_photoshop'
+                                );
+                            }
+
                             // From here on a retry must only mark the job complete
                             data._files_done = true;
 
@@ -184,6 +200,43 @@ const sleep = (delay) => new Promise((resolve) => setTimeout(resolve, delay));
 // Shared client (api_client.js) -- retries dropped connections where that is safe
 async function apiCall(api_url, post_data, method) {
     return api.apiCall(api_url, post_data, method, { token: token });
+}
+
+/**
+ * Zips each group folder under staged_dir into <archive_dir>/Hi-Res_Photoshop_<group>.zip, and
+ * removes archives whose group folder is gone.
+ */
+function zipHiResPhotoshop(staged_dir, archive_dir) {
+    if(!fs.existsSync(staged_dir)) return;
+    fs.mkdirSync(archive_dir, { recursive: true });
+
+    let groups = fs.readdirSync(staged_dir).filter(function(name) {
+        return /^[A-Za-z0-9_.-]+$/.test(name)
+            && fs.statSync(staged_dir + '/' + name).isDirectory()
+            && !isEmpty(staged_dir + '/' + name);
+    });
+    for(let group of groups) {
+        let file_name = archive_dir + '/Hi-Res_Photoshop_' + group + '.zip';
+        console.log('Zipping: ', staged_dir + '/' + group, ' to ', file_name);
+        console.log('Zip Start: ', new Date().toISOString() );
+        try {
+            execSync('zip -FSr ' + file_name + ' * -x "*.part"', { cwd: staged_dir + '/' + group, stdio: 'ignore' });
+        }
+        catch (e) {
+            if(e.status !== 12) {
+                console.log('Error occurred: ', e);
+            }
+        }
+        console.log('Zip End: ', new Date().toISOString() );
+    }
+
+    for(let archive of fs.readdirSync(archive_dir)) {
+        let m = archive.match(/^Hi-Res_Photoshop_(.+)\.zip$/);
+        if(m && groups.indexOf(m[1]) === -1) {
+            console.log('Removing archive for a group that no longer has files: ', archive);
+            fs.unlinkSync(archive_dir + '/' + archive);
+        }
+    }
 }
 
 /*

@@ -4,7 +4,7 @@ const fs = require('fs');
 const fg = require('fast-glob');
 const path = require('path');
 
-const { exec } = require('child_process');
+const { exec, execFile } = require('child_process');
 const bs = require('nodestalker');
 const client = bs.Client('127.0.0.1:11300');
 const tube = 'odr_rruff_file_builder';
@@ -112,7 +112,12 @@ async function app() {
 
                     // Only process if record UUID is in this set:
                     // Process Sample Images for All Records
-                    await processSampleImages(record_data);
+                    if(!hi_res.only) {
+                        await processSampleImages(record_data);
+                    }
+
+                    // The job's base url: "record" is reused for child records in the loop below
+                    let job_base_url = record.base_url;
 
                     // If found print record data
                     for(let i = 0; i < record_data['records_' + record_data.template_uuid].length; i++) {
@@ -120,6 +125,16 @@ async function app() {
                         let child_record = record_data['records_' + record_data.template_uuid][i];
                         // console.log('Child Record: ', child_record.template_uuid);
                         let record = undefined;
+
+                        // Hi-Res sample photos (a linked database, not a template child, so
+                        //  it's recognised by its own database uuid)
+                        if(child_record !== undefined && child_record.database_uuid === hi_res.database_uuid) {
+                            await processHiResPhotos(child_record, job_base_url);
+                        }
+                        // RRUFF_FILE_ONLY=hi_res (dev): nothing else
+                        if(hi_res.only) {
+                            continue;
+                        }
 
                         // RAMAN FILES
                         if(child_record !== undefined
@@ -253,6 +268,174 @@ template_uuids['broad_scan_raman_child'] = '6a525a1868d7eef32e30e586dc74';
 template_uuids['raman_broad_scan_file_record'] = '6a2ac522a7798625593023855b40';
 template_uuids['raw_broad_scan_raman_file'] = '1478c4188a1dca0e817aa820243e';
 template_uuids['processed_broad_scan_raman_file'] = 'dd805d174cda22a92f1238ae16d5';
+
+/*
+    Hi-Res sample photos (database "Hi-Res sample photos", linked from RRUFF Samples)
+
+    Not made from a template, so its records have an empty template_uuid and their fields are
+    under fields_<database uuid>; the fields are matched on their own field_uuid.
+
+    - JPEGs ("Image Files", ~3,000, ~18 GB, public): staged in hi_res_photos/jpeg/<RRUFF ID>/,
+      zipped into the public zipped_data_files/hi_res_photos/Hi-Res_JPEG.zip.  Public files only.
+    - Photoshop files (~2,950, ~153 GB, almost none public): staged in
+      hi_res_photoshop/<first 5 of the RRUFF ID>/<RRUFF ID>/ (R0605/R060512/...), zipped into one
+      PRIVATE archive per group (rruff_file_finisher.js), so non-public files are included and
+      downloaded through the API with the builder's token.
+
+    Two settings in background_services/.env, for trying it out on a dev box (unset on production):
+      HI_RES_SAMPLE_LIMIT=50     stage at most that many files of each kind
+      RRUFF_FILE_ONLY=hi_res     skip every other RRUFF export (sample images, Raman, powder...)
+ */
+const hi_res = {
+    database_uuid: '354471fc9067d3a221ae8ca58d7e',
+    rruff_id_field: 'f365cd34810606dd8a086398a047',
+    kinds: {
+        // "Image Files"
+        '47246ae5250330c42dbab3c89827': { folder: 'hi_res_photos/jpeg', grouped: false, include_non_public: false },
+        // "Photoshop files"
+        'ea5b9db79992852c8f9501f67287': { folder: 'hi_res_photoshop', grouped: true, include_non_public: true },
+    },
+    sample_limit: parseInt(process.env.HI_RES_SAMPLE_LIMIT || '0', 10) || 0,
+    only: process.env.RRUFF_FILE_ONLY === 'hi_res',
+};
+
+/**
+ * Number of files already staged under a kind's folder, for HI_RES_SAMPLE_LIMIT
+ */
+function countStagedFiles(kind_dir) {
+    if(!fs.existsSync(kind_dir)) return 0;
+    return fg.sync(['**/*'], { cwd: kind_dir, onlyFiles: true, dot: false, ignore: ['**/*.part'] }).length;
+}
+
+/**
+ * Copies a Hi-Res sample photos record's files into its folders (see hi_res above), downloading
+ * only what's missing or older than the file, and deleting anything in that record's folders
+ * that's no longer on the record.  One folder per RRUFF ID because these names don't carry the
+ * file uuid the other exports use to find a record's old copies, and aren't unique on their own
+ * (DSCN0001.JPG...).
+ *
+ * @param hr_record  the Hi-Res record, from the sample record's JSON
+ * @param base_url   the ODR base url (job's base_url), for API downloads
+ */
+async function processHiResPhotos(hr_record, base_url) {
+    let fields = hr_record['fields_' + (hr_record.template_uuid || hr_record.database_uuid)];
+    if(fields === undefined) return;
+
+    // The RRUFF ID names the folder; fall back to the record uuid
+    let rruff_id = '';
+    for(let i = 0; i < fields.length; i++) {
+        let field = fields[i][Object.keys(fields[i])[0]];
+        if(field.field_uuid === hi_res.rruff_id_field && typeof field.value === 'string') {
+            rruff_id = field.value.trim();
+        }
+    }
+    let folder_name = rruff_id.replace(/[^A-Za-z0-9_.-]/g, '_').replace(/^\.+/, '');
+    if(folder_name === '') folder_name = hr_record.record_uuid;
+    if(!folder_name) return;
+    // R060512 -> R0605; anything without an id goes in "other"
+    let group = (rruff_id !== '' && folder_name.length >= 5) ? folder_name.substring(0, 5) : 'other';
+
+    let now = new Date();
+    for(let i = 0; i < fields.length; i++) {
+        let field = fields[i][Object.keys(fields[i])[0]];
+        let kind = hi_res.kinds[field.field_uuid];
+        if(kind === undefined || !Array.isArray(field.files)) continue;
+
+        let kind_dir = path.join(base_fs_path, kind.folder);
+        let folder = kind.grouped ? path.join(kind_dir, group, folder_name) : path.join(kind_dir, folder_name);
+        let staged = hi_res.sample_limit > 0 ? countStagedFiles(kind_dir) : 0;
+        let valid_files = [];
+        let used_names = {};
+
+        for(let j = 0; j < field.files.length; j++) {
+            let file = field.files[j];
+            let meta = file._file_metadata || {};
+            let is_public = new Date(meta._public_date) <= now;
+            if(!kind.include_non_public && !is_public) continue;
+
+            // The original name, without any path; made unique within this folder
+            let name = path.basename(String(file.original_name || ('File_' + file.id)));
+            if(used_names[name.toLowerCase()]) {
+                let ext = path.extname(name);
+                name = path.basename(name, ext) + '__' + file.file_uuid + ext;
+            }
+            used_names[name.toLowerCase()] = true;
+
+            let target = path.join(folder, name);
+            if(isFileUpToDate(target, meta._create_date)) {
+                valid_files.push(target);
+                continue;
+            }
+
+            if(hi_res.sample_limit > 0 && staged >= hi_res.sample_limit) {
+                // Sample run: enough of this kind already.  Not valid, so a copy left over from
+                //  before is cleared out below.
+                continue;
+            }
+
+            valid_files.push(target);
+            fs.mkdirSync(folder, { recursive: true });
+            try {
+                if(is_public) {
+                    console.log('Download hi-res file: ', file.href, ' (' + file.file_size + ' bytes)');
+                    await downloadFile(file.href, target);
+                }
+                else {
+                    // Not public: through the API, as the builder's user (which may download
+                    //  files over the API's usual 125 MB limit)
+                    let api_url = base_url + '/api/v5/file/' + file.file_uuid;
+                    console.log('Download hi-res file (API): ', api_url, ' (' + file.file_size + ' bytes)');
+                    await downloadFile(api_url, target, ['--header=Authorization: Bearer ' + token]);
+                }
+                staged++;
+            }
+            catch(e) {
+                console.log('Error downloading hi-res file: ', name, e.message || e);
+            }
+        }
+
+        // Anything else in this record's folder is no longer on the record
+        if(fs.existsSync(folder)) {
+            for(let entry of fs.readdirSync(folder)) {
+                let entry_path = path.join(folder, entry);
+                if(valid_files.indexOf(entry_path) === -1 && fs.statSync(entry_path).isFile()) {
+                    console.log('Deleting hi-res file: ', entry_path);
+                    fs.unlinkSync(entry_path);
+                }
+            }
+            if(fs.readdirSync(folder).length === 0) fs.rmdirSync(folder);
+        }
+    }
+}
+
+/**
+ * Downloads url to filename, and only returns once it's done.  Written to a temporary name
+ * first, so a failed or partial download never sits there looking current (wgetFile writes in
+ * place and doesn't wait, which is fine for small files but not for 200 MB Photoshop files: a
+ * build would start hundreds at once).
+ *
+ * @param {string[]} extra_args  more wget arguments (an Authorization header)
+ */
+function downloadFile(url, filename, extra_args) {
+    // The job's base_url is scheme-relative ("//dev.rruff.net/odr_rruff"); wget needs a scheme
+    if(url.indexOf('//') === 0) url = 'https:' + url;
+    let tmp = filename + '.part';
+    // -S: the server's response headers on stderr, for the status of a failure
+    let args = ['-nv', '-S'].concat(extra_args || [], ['-O', tmp, url]);
+    return new Promise(function(resolve, reject) {
+        execFile('wget', args, { maxBuffer: 1024 * 1024 }, function(error, stdout, stderr) {
+            if(error) {
+                try { fs.unlinkSync(tmp); } catch(e) {}
+                let statuses = String(stderr || '').match(/HTTP\/[0-9.]+ [0-9]{3}[^\r\n]*/g) || [];
+                // not error.message: it holds the token
+                reject(new Error('wget exit ' + error.code + (statuses.length ? ' (' + statuses[statuses.length - 1].trim() + ')' : '')));
+                return;
+            }
+            fs.renameSync(tmp, filename);
+            resolve();
+        });
+    });
+}
 
 async function processSampleImages(child_record) {
     for (let i = 0; i < child_record['fields_' + child_record.template_uuid].length; i++) {

@@ -7400,10 +7400,15 @@ class APIController extends ODRCustomController
                 /** @var File $file */
                 $file = $obj;
 
-                // Only allow this action for files up to 125MB
+                // Only allow this action for files up to 125MB.  Except for this site's own API
+                //  user (api_user in parameters.yml): the background exports download every file
+                //  as that user, and the Hi-Res Photoshop files run to ~230MB.
                 $max_filesize_mb = 125;
                 $filesize = $file->getFilesize() / 1024 / 1024;
-                if ($filesize > $max_filesize_mb)
+                $is_export_user = $user instanceof ODRUser
+                    && $this->container->hasParameter('api_user')
+                    && strcasecmp($user->getEmail(), (string)$this->getParameter('api_user')) === 0;
+                if ($filesize > $max_filesize_mb && !$is_export_user)
                     throw new ODRNotImplementedException('Currently not allowed to download files larger than ' . $max_filesize_mb . 'MB');
 
                 // Ensure file exists on the server before attempting to serve it...
