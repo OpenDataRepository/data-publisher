@@ -20,7 +20,6 @@ use ODR\AdminBundle\Exception\ODRException;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
-
 class ODRNameFieldHelperService
 {
 
@@ -31,8 +30,12 @@ class ODRNameFieldHelperService
      * @param CacheService $cache_service
      * @param LoggerInterface $logger
      */
-    public function __construct(private readonly ContainerInterface $container, private readonly CacheService $cache_service, private readonly LoggerInterface $logger)
-    {
+    public function __construct(
+        private readonly ContainerInterface $container,
+        private readonly CacheService $cache_service,
+        private readonly LoggerInterface $logger
+    ) {
+
     }
 
 
@@ -274,13 +277,34 @@ class ODRNameFieldHelperService
         if ( !is_null($drf) ) {
             // ...then determine the typeclass before returning whatever value the datafield has
             $typeclass = lcfirst( (string) $drf['dataField']['dataFieldMeta']['fieldType']['typeClass'] );
-            if ( !isset($drf[$typeclass][0]['value']) )
-                return '';
+            if ( $typeclass === 'radio' ) {
+                // Radio optionNames are in a specific location in the array...if no value was
+                //  selected, then return nothing
+                if ( empty($drf['radioSelection']) )
+                    return '';
 
-            if ( $typeclass === 'datetimeValue' )
-                return ($drf[$typeclass][0]['value'])->format('Y-m-d');    // matches DatarecordInfoService::getValue()
-            else
-                return $drf[$typeclass][0]['value'];
+                foreach ($drf['radioSelection'] as $ro_id => $rs) {
+                    // Only single radio/select fields are eligible for naming, so can return after
+                    //  the first selection is found
+                    if ( $rs['selected'] === 1 )
+                        return $rs['radioOption']['optionName'];
+                }
+
+                // Otherwise, nothing selected...return nothing
+                return '';
+            }
+            else if ( !isset($drf[$typeclass][0]['value']) ) {
+                // All other namefield-allowed typeclasses are in the same location...if it doesn't
+                //  have a value, then return nothing
+                return '';
+            }
+            else {
+                // Otherwise, get the value from the array
+                if ( $typeclass === 'datetimeValue' )
+                    return ($drf[$typeclass][0]['value'])->format('Y-m-d');    // matches DatarecordInfoService::getValue()
+                else
+                    return $drf[$typeclass][0]['value'];
+            }
         }
         else {
             // ...there may not be a value for this datafield
