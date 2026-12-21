@@ -28,7 +28,7 @@ use Psr\Log\LoggerInterface;
 use Pheanstalk\Pheanstalk;
 use Ramsey\Uuid\Uuid;
 use Symfony\Component\HttpFoundation\RequestStack;
-
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 class GraphPlugin extends ODRGraphPlugin implements DatatypePluginInterface
 {
@@ -64,6 +64,7 @@ class GraphPlugin extends ODRGraphPlugin implements DatatypePluginInterface
      * @param string $site_baseurl
      * @param string $odr_web_directory
      * @param string $odr_files_directory
+     * @param UrlGeneratorInterface $router
      * @param LoggerInterface $logger
      */
     public function __construct(
@@ -74,6 +75,7 @@ class GraphPlugin extends ODRGraphPlugin implements DatatypePluginInterface
         string $site_baseurl,
         string $odr_web_directory,
         string $odr_files_directory,
+        private readonly UrlGeneratorInterface $router,
         LoggerInterface $logger
     ) {
         parent::__construct($templating, $pheanstalk, $site_baseurl, $odr_web_directory, $odr_files_directory, $logger);
@@ -85,13 +87,7 @@ class GraphPlugin extends ODRGraphPlugin implements DatatypePluginInterface
 
 
     /**
-     * Returns whether the plugin can be executed in the current context.
-     *
-     * @param array $render_plugin_instance
-     * @param array $datatype
-     * @param array $rendering_options
-     *
-     * @return bool
+     * {@inheritDoc}
      */
     public function canExecutePlugin($render_plugin_instance, $datatype, $rendering_options)
     {
@@ -289,20 +285,7 @@ class GraphPlugin extends ODRGraphPlugin implements DatatypePluginInterface
 
 
     /**
-     * Executes the Graph Plugin on the provided datarecords
-     *
-     * @param array $datarecords
-     * @param array $datatype
-     * @param array $render_plugin_instance
-     * @param array $theme_array
-     * @param array $rendering_options
-     * @param array $parent_datarecord
-     * @param array $datatype_permissions
-     * @param array $datafield_permissions
-     * @param array $token_list
-     *
-     * @return string
-     * @throws \Exception
+     * {@inheritDoc}
      */
     public function execute($datarecords, $datatype, $render_plugin_instance, $theme_array, $rendering_options, $parent_datarecord = [], $datatype_permissions = [], $datafield_permissions = [], $token_list = [])
     {
@@ -457,6 +440,7 @@ class GraphPlugin extends ODRGraphPlugin implements DatatypePluginInterface
             $odr_chart_ids = [];
             $odr_chart_file_ids = [];
             $odr_chart_files = [];
+            $odr_chart_file_urls = [];
             $odr_chart_output_files = [];
 
             // Need to locate all files that are going to be graphed
@@ -482,6 +466,14 @@ class GraphPlugin extends ODRGraphPlugin implements DatatypePluginInterface
                     $odr_chart_files[$dr_id] = $file;
                     // Might as well save the file's id here too
                     $odr_chart_file_ids[] = $file['id'];
+                    // ...and a puppeteer-specific url to get at a potentially non-public file
+                    $odr_chart_file_urls[ $file['id'] ] = $this->router->generate(
+                        'odr_plugin_graph_file',
+                        [
+                            'file_id' => $file['id'],
+                        ],
+                        UrlGeneratorInterface::ABSOLUTE_URL
+                    );
 
                     // Need to generate a unique chart id for each chart
                     $odr_chart_id = "plotly_" . Uuid::uuid4()->toString();
@@ -563,6 +555,7 @@ class GraphPlugin extends ODRGraphPlugin implements DatatypePluginInterface
                 'odr_chart_legend' => $legend_values,
                 'odr_chart_file_ids' => $odr_chart_file_ids,
                 'odr_chart_files' => $odr_chart_files,
+                'odr_chart_file_urls' => $odr_chart_file_urls,
                 'odr_chart_output_files' => $odr_chart_output_files,
 
                 'datarecord_sortvalues' => $datarecord_sortvalues,

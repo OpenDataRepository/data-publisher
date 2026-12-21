@@ -9,6 +9,13 @@ odr_plugin_graph_render:
         request_datatype_id: \d+
         request_datarecord_id: '(rollup_)?\d+'  # sequence of digits, optionally with 'rollup_' in front of it
 
+odr_plugin_graph_file:
+    path:  /graph/static/file/{file_id}
+    defaults: { _controller: ODR\OpenRepository\GraphBundle\Controller\GraphController::fileAction }
+    requirements:
+        file_id: \d+
+
+
 odr_plugin_graph_delete_individual:
     path:  /edit/plugins/delete_individual_graph/{datatype_id}/{graph_filename}
     defaults: { _controller: ODR\OpenRepository\GraphBundle\Controller\GraphController::deleteindividualgraphAction }

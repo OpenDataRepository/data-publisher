@@ -20,6 +20,7 @@ use ODR\AdminBundle\Controller\ODRCustomController;
 use ODR\AdminBundle\Entity\DataFields;
 use ODR\AdminBundle\Entity\DataRecord;
 use ODR\AdminBundle\Entity\DataType;
+use ODR\AdminBundle\Entity\File;
 use ODR\AdminBundle\Entity\RenderPluginInstance;
 use ODR\AdminBundle\Entity\ThemeDataType;
 use ODR\OpenRepository\UserBundle\Entity\User as ODRUser;
@@ -28,8 +29,10 @@ use ODR\AdminBundle\Exception\ODRException;
 use ODR\AdminBundle\Exception\ODRForbiddenException;
 use ODR\AdminBundle\Exception\ODRNotFoundException;
 // Services
+use ODR\AdminBundle\Component\Service\CryptoService;
 use ODR\AdminBundle\Component\Service\DatabaseInfoService;
 use ODR\AdminBundle\Component\Service\DatarecordInfoService;
+use ODR\AdminBundle\Component\Service\ODRFileService;
 use ODR\AdminBundle\Component\Service\PermissionsManagementService;
 use ODR\AdminBundle\Component\Service\ThemeInfoService;
 use ODR\OpenRepository\GraphBundle\Plugins\DatatypePluginInterface;
@@ -39,7 +42,6 @@ use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\RedirectResponse;
-
 
 class GraphController extends ODRCustomController
 {
@@ -57,6 +59,8 @@ class GraphController extends ODRCustomController
         $theme_info_service,
         $search_service,
         $search_key_service,
+        private readonly CryptoService $odr_crypto_service,
+        private readonly ODRFileService $odr_file_service,
     ) {
         parent::__construct($clone_theme_service, $database_info_service, $datarecord_info_service, $datatree_info_service, $entity_meta_modify_service, $render_service, $tab_helper_service, $permissions_management_service, $table_theme_helper_service, $theme_info_service, $search_service, $search_key_service);
     }
@@ -357,6 +361,88 @@ class GraphController extends ODRCustomController
                 'detail' => $detail
             ]
         );
+    }
+
+
+    /**
+     * Creates a Symfony response so that puppeteer can download files from the server.
+     *
+     * @param integer $file_id The database id of the file to download.
+     * @param Request $request
+     *
+     * @return Response
+     */
+    public function fileAction($file_id, Request $request)
+    {
+        $return = [];
+        $return['r'] = 0;
+        $return['t'] = 'html';
+        $return['d'] = '';
+
+        try {
+            // ----------------------------------------
+            // Grab necessary objects
+            /** @var \Doctrine\ORM\EntityManager $em */
+            $em = $this->container->get('doctrine')->getManager();
+
+            /** @var CryptoService $crypto_service */
+            $crypto_service = $this->odr_crypto_service;
+            /** @var ODRFileService $odr_file_service */
+            $odr_file_service = $this->odr_file_service;
+            /** @var PermissionsManagementService $permissions_service */
+            $permissions_service = $this->permissions_management_service;
+
+
+            // Locate the file in the database
+            /** @var File $file */
+            $file = $em->getRepository('ODR\AdminBundle\Entity\File')->find($file_id);
+            if ($file == null)
+                throw new ODRNotFoundException('File');
+
+            $datafield = $file->getDataField();
+            if ($datafield->getDeletedAt() != null)
+                throw new ODRNotFoundException('Datafield');
+            $datarecord = $file->getDataRecord();
+            if ($datarecord->getDeletedAt() != null)
+                throw new ODRNotFoundException('Datarecord');
+            $datatype = $datarecord->getDataType();
+            if ($datatype->getDeletedAt() != null)
+                throw new ODRNotFoundException('Datatype');
+
+            // Files that aren't done encrypting shouldn't be downloaded
+            if ($file->getOriginalChecksum() === '')
+                throw new ODRNotFoundException('File');
+
+
+            // Puppeteer is always allowed to download any file
+//            // ----------------------------------------
+//            /** @var ODRUser $user */
+//            $user = $this->container->get('security.token_storage')->getToken()?->getUser() ?? 'anon.';
+//
+//            if ( !$permissions_service->canViewFile($user, $file) )
+//                throw new ODRForbiddenException();
+//            // ----------------------------------------
+
+
+            // ----------------------------------------
+            // Ensure the file exists before attempting to download it
+            $filepath = $crypto_service->getFileDownloadPath($file, 'protected');
+            $response = $odr_file_service->createDownloadResponse($file, $filepath);
+
+            return $response;
+        }
+        catch (\Exception $e) {
+            // Usually this'll be called via the jQuery fileDownload plugin, and therefore need a json-format error
+            // But in the off-chance it's a direct link, then the error format needs to remain html
+            if ( $request->query->has('error_type') && $request->query->get('error_type') == 'json' )
+                $request->setRequestFormat('json');
+
+            $source = 0xfff250e8;
+            if ($e instanceof ODRException)
+                throw new ODRException($e->getMessage(), $e->getStatusCode(), $e->getSourceCode($source), $e);
+            else
+                throw new ODRException($e->getMessage(), 500, $source, $e);
+        }
     }
 
 

@@ -134,9 +134,6 @@
             odr_chart_{{ odr_chart_id }}.chart_id = '{{ odr_chart_id }}';
             odr_chart_{{ odr_chart_id }}.data_files = [];
 
-            // Set the file download URL...static path, since puppeteer is involved
-            var file_url = "../../";
-
             // Build array of file data
             {% for dr_id, file in odr_chart_files %}
             var file = '{{ file.localFileName }}';
@@ -145,7 +142,7 @@
                     {% if mydr_id == dr_id %}
                         // Use Static File Path
                         {% set sort_order = datarecord_sortvalues[dr_id] %}
-                        odr_chart_{{ odr_chart_id }}.data_files[{{ sort_order }}] = { "url": file_url + file, "legend": "{% if record_name_in_legend %}{{ legend }}{% endif %}", "dr_id": {{ dr_id }} };
+                        odr_chart_{{ odr_chart_id }}.data_files[{{ sort_order }}] = { "url": "{{ odr_chart_file_urls[file.id] }}", "legend": "{% if record_name_in_legend %}{{ legend }}{% endif %}", "dr_id": {{ dr_id }} };
                     {% endif %}
                 {% endfor %}
             }

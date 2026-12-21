@@ -19,13 +19,9 @@
 namespace ODR\OpenRepository\GraphBundle\Plugins\Base;
 
 // Entities
-use ODR\AdminBundle\Entity\DataFields;
 use ODR\AdminBundle\Entity\DataType;
-use ODR\AdminBundle\Entity\RenderPlugin;
-use ODR\AdminBundle\Entity\RenderPluginInstance;
 use ODR\AdminBundle\Entity\RenderPluginOptionsDef;
 use ODR\AdminBundle\Entity\RenderPluginOptionsMap;
-use ODR\OpenRepository\UserBundle\Entity\User as ODRUser;
 // Events
 use ODR\AdminBundle\Component\Event\PluginOptionsChangedEvent;
 // Services
@@ -42,7 +38,7 @@ use Psr\Log\LoggerInterface;
 use Pheanstalk\Pheanstalk;
 use Ramsey\Uuid\Uuid;
 use Symfony\Component\HttpFoundation\RequestStack;
-
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 class FilterGraphPlugin extends ODRGraphPlugin implements DatatypePluginInterface, PluginSettingsDialogOverrideInterface
 {
@@ -79,6 +75,7 @@ class FilterGraphPlugin extends ODRGraphPlugin implements DatatypePluginInterfac
      * @param string $site_baseurl
      * @param string $odr_web_directory
      * @param string $odr_files_directory
+     * @param UrlGeneratorInterface $router
      * @param LoggerInterface $logger
      */
     public function __construct(
@@ -90,6 +87,7 @@ class FilterGraphPlugin extends ODRGraphPlugin implements DatatypePluginInterfac
         string $site_baseurl,
         string $odr_web_directory,
         string $odr_files_directory,
+        private readonly UrlGeneratorInterface $router,
         LoggerInterface $logger
     ) {
         parent::__construct($templating, $pheanstalk, $site_baseurl, $odr_web_directory, $odr_files_directory, $logger);
@@ -101,13 +99,7 @@ class FilterGraphPlugin extends ODRGraphPlugin implements DatatypePluginInterfac
 
 
     /**
-     * Returns whether the plugin can be executed in the current context.
-     *
-     * @param array $render_plugin_instance
-     * @param array $datatype
-     * @param array $rendering_options
-     *
-     * @return bool
+     * {@inheritDoc}
      */
     public function canExecutePlugin($render_plugin_instance, $datatype, $rendering_options)
     {
@@ -545,20 +537,7 @@ class FilterGraphPlugin extends ODRGraphPlugin implements DatatypePluginInterfac
 
 
     /**
-     * Executes the FilterGraph Plugin on the provided datarecords
-     *
-     * @param array $datarecords
-     * @param array $datatype
-     * @param array $render_plugin_instance
-     * @param array $theme_array
-     * @param array $rendering_options
-     * @param array $parent_datarecord
-     * @param array $datatype_permissions
-     * @param array $datafield_permissions
-     * @param array $token_list
-     *
-     * @return string
-     * @throws \Exception
+     * {@inheritDoc}
      */
     public function execute($datarecords, $datatype, $render_plugin_instance, $theme_array, $rendering_options, $parent_datarecord = [], $datatype_permissions = [], $datafield_permissions = [], $token_list = [])
     {
@@ -647,6 +626,7 @@ class FilterGraphPlugin extends ODRGraphPlugin implements DatatypePluginInterfac
             $odr_chart_ids = [];
             $odr_chart_file_ids = [];
             $odr_chart_files = [];
+            $odr_chart_file_urls = [];
             $odr_chart_output_files = [];
             $legend_values = [];
 
@@ -663,6 +643,14 @@ class FilterGraphPlugin extends ODRGraphPlugin implements DatatypePluginInterfac
                 $odr_chart_files[$dr_id] = $file_data['file'];
                 // Also need a list of file IDs to determine the names of the cached graph image...
                 $odr_chart_file_ids[] = $file_data['file']['id'];
+                // ...and a puppeteer-specific url to get at a potentially non-public file
+                $odr_chart_file_urls[ $file_data['file']['id'] ] = $this->router->generate(
+                    'odr_plugin_graph_file',
+                    [
+                        'file_id' => $file_data['file']['id'],
+                    ],
+                    UrlGeneratorInterface::ABSOLUTE_URL
+                );
 
                 // Need to ensure plotly has one legend per file
                 $legend_values[$dr_id] = implode(' ', $file_data['sortField_value']);
@@ -776,6 +764,7 @@ class FilterGraphPlugin extends ODRGraphPlugin implements DatatypePluginInterfac
                 'odr_chart_legend' => $legend_values,
                 'odr_chart_file_ids' => $odr_chart_file_ids,
                 'odr_chart_files' => $odr_chart_files,
+                'odr_chart_file_urls' => $odr_chart_file_urls,
                 'odr_chart_output_files' => $odr_chart_output_files,
 
                 'datarecord_sortvalues' => $datarecord_sortvalues,
@@ -1401,16 +1390,7 @@ class FilterGraphPlugin extends ODRGraphPlugin implements DatatypePluginInterfac
 
 
     /**
-     * Returns an array of HTML strings for each RenderPluginOption in this RenderPlugin that needs
-     * to use custom HTML in the RenderPlugin settings dialog.
-     *
-     * @param ODRUser $user The user opening the dialog
-     * @param boolean $is_datatype_admin Whether the user is able to make changes to this RenderPlugin's config
-     * @param RenderPlugin $render_plugin The RenderPlugin in question
-     * @param DataType $datatype The relevant datatype if this is a Datatype Plugin, otherwise the Datatype of the given Datafield
-     * @param DataFields|null $datafield Will be null unless this is a Datafield Plugin
-     * @param RenderPluginInstance|null $render_plugin_instance Will be null if the RenderPlugin isn't in use
-     * @return string[]
+     * {@inheritDoc}
      */
     public function getRenderPluginOptionsOverride($user, $is_datatype_admin, $render_plugin, $datatype, $datafield = null, $render_plugin_instance = null)
     {

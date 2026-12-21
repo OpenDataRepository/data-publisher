@@ -551,7 +551,10 @@ services:
 
     ODR\OpenRepository\GraphBundle\Controller\GraphController:
         public: true
-        arguments: *odr_base_args
+        arguments:
+            <<: *odr_base_args
+            $odr_crypto_service: '@odr.crypto_service'
+            $odr_file_service: '@odr.file_service'
         calls:
             - [setContainer, ['@odr.controller_locator']]
         tags: ['controller.service_arguments']

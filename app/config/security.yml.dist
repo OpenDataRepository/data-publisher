@@ -225,6 +225,9 @@ security:
         - { path: ^/session, role: PUBLIC_ACCESS }    # changing pagelength or using a different layout
         - { path: ^/beanstalk, role: PUBLIC_ACCESS }  # beanstalk doesn't have a login, uses secret key defined in parameters.yml for authentication
 
+        - { path: ^/graph/static/file, role: PUBLIC_ACCESS, ips: [127.0.0.1, ::1] }  # puppeteer doesn't have a login either, and needs to bypass permissions for files it graphs
+        - { path: ^/graph/static/file, role: NO_ACCESS }  # ...the above rule also requires this rule to actually prevent access?
+
         - { path: ^/csvexport, role: PUBLIC_ACCESS }    # CSV Export
         - { path: ^/jobs/refresh, role: PUBLIC_ACCESS } # Active Jobs page
 

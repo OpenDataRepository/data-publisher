@@ -31,8 +31,15 @@ abstract class ODRGraphPlugin
      * @param string $odr_files_directory
      * @param LoggerInterface $logger
      */
-    public function __construct(private readonly \Twig\Environment $templating, private readonly Pheanstalk $pheanstalk, private readonly string $site_baseurl, private readonly string $odr_web_directory, private readonly string $odr_files_directory, private readonly LoggerInterface $logger)
-    {
+    public function __construct(
+        private readonly \Twig\Environment $templating,
+        private readonly Pheanstalk $pheanstalk,
+        private readonly string $site_baseurl,
+        private readonly string $odr_web_directory,
+        private readonly string $odr_files_directory,
+        private readonly LoggerInterface $logger
+    ) {
+
     }
 
 
@@ -57,8 +64,14 @@ abstract class ODRGraphPlugin
             $page_data['template_name'], $page_data
         );
         $fs->dumpFile($this->odr_web_directory.$builder_filepath, $builder_html);
-        // Note that this will save graphs with data from non-public files in the web-accessible space
-        //  ...but this is unavoidable since puppeteer needs to access them over https
+        // The html file that puppeteer accesses over https can technically have ids of non-public
+        //  files in it...but since the name of that html file is a combination of the file id hash
+        //  and a random number, the chances of somebody actually guessing it in the time it takes
+        //  for puppeteer to render/delete the html file is (hopefully) vanishingly low
+
+        // The rendered svg is stored in the web-accessible space regardless of whether it has
+        //  non-public data...but you would still need to guess the ids of the non-public files in
+        //  the graph image to be able to access it
 
         // Create the JSON data to be passed to the puppeteer server...
         $json_data = [
@@ -102,7 +115,8 @@ abstract class ODRGraphPlugin
                 if ($filename === '.' || $filename === '..')
                     continue;
 
-                // If this cached graph used this file, unlink it to force a rebuild later on
+                // If this cached graph relied on the given datafield, then delete the image to
+                //  force a rebuild later on
                 if ( str_contains($filename, $filename_fragment) ) {
                     unlink($graph_filepath.'/'.$filename);
 //                    $this->logger->debug('deleting "'.$graph_filepath.'/'.$filename.'"');

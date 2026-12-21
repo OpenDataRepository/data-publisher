@@ -32,6 +32,7 @@ services:
             $site_baseurl: '%site_baseurl%'
             $odr_web_directory: '%odr_web_directory%'
             $odr_files_directory: '%odr_files_directory%'
+            $router: "@router"
             $logger: "@logger"
 
     odr_plugins.base.gcms:
@@ -45,6 +46,7 @@ services:
             $site_baseurl: '%site_baseurl%'
             $odr_web_directory: '%odr_web_directory%'
             $odr_files_directory: '%odr_files_directory%'
+            $router: "@router"
             $logger: "@logger"
 
     odr_plugins.base.filter_graph:
@@ -59,6 +61,7 @@ services:
             $site_baseurl: '%site_baseurl%'
             $odr_web_directory: '%odr_web_directory%'
             $odr_files_directory: '%odr_files_directory%'
+            $router: "@router"
             $logger: "@logger"
 
     odr_plugins.base.map:
