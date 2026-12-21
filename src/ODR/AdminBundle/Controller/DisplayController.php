@@ -15,7 +15,6 @@
 
 namespace ODR\AdminBundle\Controller;
 
-
 use Symfony\Bundle\FrameworkBundle\Controller\Controller;
 
 // Entities
@@ -60,7 +59,6 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Routing\Router;
-
 
 class DisplayController extends ODRCustomController
 {
@@ -1263,10 +1261,14 @@ class DisplayController extends ODRCustomController
             /** @var \Doctrine\ORM\EntityManager $em */
             $em = $this->container->get('doctrine')->getManager();
 
+            /** @var CryptoService $crypto_service */
+            $crypto_service = $this->crypto_service;
             /** @var DatabaseInfoService $database_info_service */
             $database_info_service = $this->database_info_service;
             /** @var DatarecordInfoService $datarecord_info_service */
             $datarecord_info_service = $this->datarecord_info_service;
+            /** @var ODRFileService $odr_file_service */
+            $odr_file_service = $this->odr_file_service;
             /** @var PermissionsManagementService $permissions_service */
             $permissions_service = $this->permissions_management_service;
 
@@ -1379,44 +1381,24 @@ class DisplayController extends ODRCustomController
 
                 $requests = [];
                 foreach ($file_list as $desired_filename => $file) {
-                    // Need to locate the decrypted version of the file
-                    $local_filename = '';
-                    if ( $file['fileMeta']['publicDate']->format('Y-m-d') == '2200-01-01' ) {
-                        // non-public files need to be decrypted to something difficult to guess
-                        // This won't ever be run when $user_id == 0, since users that aren't logged in can't see non-public files
-                        $local_filename = md5($file['original_checksum'].'_'.$file['id'].'_'.$user_id);
-                        $local_filename .= '.'.$file['ext'];
-                    }
-                    else {
-                        // public files need to be decrypted to this format
-                        $local_filename = 'File_'.$file['id'].'.'.$file['ext'];
-                    }
+                    // Get the path to file in the non-web-accessible space
+                    $local_filepath = $crypto_service->getFileDownloadPath($file, 'protected');
 
                     $requests[] = [
                         'object_type' => 'File',
                         'object_id' => $file['id'],
-                        'local_filename' => $local_filename,
+                        'local_filename' => $local_filepath,  // NOTE: actually filepath
                         'desired_filename' => $desired_filename,
                     ];
                 }
                 foreach ($image_list as $desired_filename => $image) {
-                    // Need to locate the decrypted version of the image
-                    $local_filename = '';
-                    if ( $image['imageMeta']['publicDate']->format('Y-m-d') == '2200-01-01' ) {
-                        // non-public images need to be decrypted to something difficult to guess
-                        // This won't ever be run when $user_id == 0, since users that aren't logged in can't see non-public files
-                        $local_filename = md5($image['original_checksum'].'_'.$image['id'].'_'.$user_id);
-                        $local_filename .= '.'.$image['ext'];
-                    }
-                    else {
-                        // public images need to be decrypted to this format
-                        $local_filename = 'Image_'.$image['id'].'.'.$image['ext'];
-                    }
+                    // Get the path to file in the non-web-accessible space
+                    $local_filepath = $crypto_service->getImageDownloadPath($image, 'protected');
 
                     $requests[] = [
                         'object_type' => 'Image',
                         'object_id' => $image['id'],
-                        'local_filename' => $local_filename,
+                        'local_filename' => $local_filepath,  // NOTE: actually filepath
                         'desired_filename' => $desired_filename,
                     ];
                 }
@@ -1601,8 +1583,12 @@ class DisplayController extends ODRCustomController
             /** @var \Doctrine\ORM\EntityManager $em */
             $em = $this->container->get('doctrine')->getManager();
 
+            /** @var CryptoService $crypto_service */
+            $crypto_service = $this->crypto_service;
             /** @var DatatreeInfoService $datatree_info_service */
             $datatree_info_service = $this->datatree_info_service;
+            /** @var ODRFileService $odr_file_service */
+            $odr_file_service = $this->odr_file_service;
             /** @var PermissionsManagementService $permissions_service */
             $permissions_service = $this->permissions_management_service;
             /** @var SearchAPIService $search_api_service */
@@ -1823,44 +1809,26 @@ class DisplayController extends ODRCustomController
 
                 $requests = [];
                 foreach ($file_list as $desired_filename => $file) {
-                    // Need to locate the decrypted version of the file
-                    $local_filename = '';
-                    if ( $file['fileMeta']['publicDate']->format('Y-m-d') == '2200-01-01' ) {
-                        // non-public files need to be decrypted to something difficult to guess
-                        $local_filename = md5($file['original_checksum'].'_'.$file['id'].'_'.$user->getId());
-                        $local_filename .= '.'.$file['ext'];
-                    }
-                    else {
-                        // public files need to be decrypted to this format
-                        $local_filename = 'File_'.$file['id'].'.'.$file['ext'];
-                    }
+                    // Get the path to file in the non-web-accessible space
+                    $local_filepath = $crypto_service->getFileDownloadPath($file, 'protected');
 
                     $requests[] = [
                         'object_type' => 'File',
                         'object_id' => $file['id'],
-                        'local_filename' => $local_filename,
+                        'local_filename' => $local_filepath,  // NOTE: actually filepath
                         'desired_filename' => $desired_filename,
                     ];
                 }
 
                 // Do the same for the images
                 foreach ($image_list as $desired_filename => $image) {
-                    // Need to locate the decrypted version of the image
-                    $local_filename = '';
-                    if ( $image['imageMeta']['publicDate']->format('Y-m-d') == '2200-01-01' ) {
-                        // non-public images need to be decrypted to something difficult to guess
-                        $local_filename = md5($image['original_checksum'].'_'.$image['id'].'_'.$user->getId());
-                        $local_filename .= '.'.$image['ext'];
-                    }
-                    else {
-                        // public images need to be decrypted to this format
-                        $local_filename = 'Image_'.$image['id'].'.'.$image['ext'];
-                    }
+                    // Get the path to file in the non-web-accessible space
+                    $local_filepath = $crypto_service->getImageDownloadPath($image, 'protected');
 
                     $requests[] = [
                         'object_type' => 'Image',
                         'object_id' => $image['id'],
-                        'local_filename' => $local_filename,
+                        'local_filename' => $local_filepath,  // NOTE: actually filepath
                         'desired_filename' => $desired_filename,
                     ];
                 }
@@ -1965,7 +1933,7 @@ class DisplayController extends ODRCustomController
 
                     "object_type" => $request['object_type'],
                     "object_id" => $request['object_id'],
-                    "local_filename" => $request['local_filename'],
+                    "local_filename" => $request['local_filename'],  // NOTE: actually filepath
                     "desired_filename" => $request['desired_filename'],
 
                     "redis_prefix" => $redis_prefix,    // debug purposes only

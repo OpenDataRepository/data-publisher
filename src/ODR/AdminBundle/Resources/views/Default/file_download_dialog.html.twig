@@ -190,7 +190,6 @@
         // Hide before ajax stuff
         $('#ODRFileDownloadFormWrapper').addClass('ODRHidden');
         $('#ODRFileDownloadForm_progress').removeClass('ODRHidden');
-        resetRemodalInnerHeight();
 
         $.ajax({
             type: 'POST',
@@ -203,6 +202,7 @@
 
                 // Couldn't do this earlier...
                 $('#ODRFileDownloadForm_total').html(archive_size);
+                resetRemodalInnerHeight(false, true);  // do not attempt to take up the whole window, but do attempt to enforce a minimum height
 
                 createZipArchiveProgressCheck(archive_filename, archive_size, 'ODRRemodal');
             },

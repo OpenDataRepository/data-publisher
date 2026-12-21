@@ -227,18 +227,17 @@ class CryptoService
 
 
     /**
-     * @deprecated
      * Decrypts a File/Image and stores it in the specified zip archive.
      *
      * @param string $object_type Either 'file' or 'image'
      * @param int $object_id
-     * @param string $local_filename The name the decrypted file/image should have on the server
+     * @param string $local_filepath The path to the stored file/image
      * @param string $desired_filename The name the file/image should have in the archive
      * @param string $archive_filepath The full path to the archive to store this file in
      *
      * @throws ODRException
      */
-    public function decryptObjectForArchive($object_type, $object_id, $local_filename, $desired_filename, $archive_filepath)
+    public function decryptObjectForArchive($object_type, $object_id, $local_filepath, $desired_filename, $archive_filepath)
     {
         // Sanity check...
         $object_type = strtolower($object_type);
@@ -252,25 +251,6 @@ class CryptoService
 //        $handle = fopen($archive_filepath, 'c');    // create file if it doesn't exist, otherwise do not fail and position pointer at beginning of file
 //        if (!$handle)
 //            throw new ODRException('unable to open "'.$archive_filepath.'" for writing');
-
-        // Infer whether the specified file/image is public or not based on the fielename it's being
-        //  decrypted to, and then ensure the file/image is decrypted prior to acquiring a lock on
-        //  the archive
-        $is_public = true;
-        $local_filepath = '';
-        if ($object_type === 'file') {
-            if ( !str_contains($local_filename, 'File_'.$object_id) )    // TODO - better way of doing this?
-                $is_public = false;
-
-            $local_filepath = self::decryptFile($object_id, $local_filename);
-        }
-        else if ($object_type === 'image') {
-            if ( !str_contains($local_filename, 'Image_'.$object_id) )    // TODO - better way of doing this?
-                $is_public = false;
-
-            $local_filepath = self::decryptImage($object_id, $local_filename);
-        }
-
 
         // Acquire a lock on this zip archive so that multiple processes don't clobber each other
         $offset = strrpos($archive_filepath, '/') + 1;
@@ -289,11 +269,6 @@ class CryptoService
         // Add the specified file to the zip archive
         $zip_archive->addFile($local_filepath, $desired_filename);
         $zip_archive->close();
-
-        // Delete decrypted version of non-public files off the server
-//        if ( !$is_public )
-//            unlink($local_filepath);
-
 
         // Release the previously acquired lock
         $lockHandler->release();

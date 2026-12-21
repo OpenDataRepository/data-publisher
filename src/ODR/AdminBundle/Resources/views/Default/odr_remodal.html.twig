@@ -270,10 +270,11 @@
      * Resizes the currently open modal.
      *
      * @param {boolean} ignore_content_height if true, modal attempts to take up the entire window regardless of content size
+     * @param {boolean} force_minimum_height if true, modal will try to force a minimum height despite it usually being unhelpful
      *
      * @returns {number}
      */
-    function resetRemodalInnerHeight(ignore_content_height = false) {
+    function resetRemodalInnerHeight(ignore_content_height = false, force_minimum_height = false) {
         var modal = $("#ODRRemodal");
         var modal_inner = modal.find(".ODRRemodalInner");
         var modal_inner_content = modal.find(".ODRRemodalInnerContent");
@@ -297,9 +298,9 @@
             modal_height = content_height;
         // console.log('adjusted_height:', modal_height);
 
-        // Don't attempt to force a minimum height...doing so doesn't help in the slightest
-        // if (modal_height < 200)
-        //     modal_height = 200;
+        // Forcing a minimum height typically doesn't help...
+        if (force_minimum_height && modal_height < 200)
+            modal_height = 200;
         // console.log('final_height:', modal_height);
 
         modal_inner.animate(
