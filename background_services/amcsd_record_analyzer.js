@@ -1,4 +1,5 @@
 require('./dev_env');  // load .env + relax Node TLS for self-signed dev hosts
+const redact = require('./redact');  // keep credentials out of the logs
 /*
  * https://github.com/akeyboardlife/puppeteer-save-svg/blob/master/main.js
  */
@@ -98,7 +99,7 @@ async function app() {
                     data = JSON.parse(job.data);
 
                     console.log('Starting job: ' + job.id);
-                    console.log('Job Data: ', job);
+                    console.log('Job Data: ', redact(job));
 
                     // Login/get token
                     console.log('API URL: ', data.api_login_url);
@@ -242,7 +243,7 @@ async function app() {
                     });
 
                     // Determine number of records in job
-                    console.log('The Data: ', data)
+                    console.log('The Data: ', redact(data))
                     // Push individual jobs to file builder queue
                     let job_count = 0;
                     // Re-running this job from here on would queue every record twice
@@ -319,7 +320,7 @@ async function app() {
                     // A dropped connection before any jobs were queued: put the job back and run it again
                     await api.requeueIfConnectionError(e, client, amcsd_record_analyzer_tube, job, data);
                     client.deleteJob(job.id).onSuccess(function() {
-                        console.log('Deleted (' + Date.now() + '): ' , job);
+                        console.log('Deleted (' + Date.now() + '): ' , redact(job));
                         resJob();
                     });
                 }

@@ -110,9 +110,16 @@ async function app() {
                     let record_url = record.base_url + '/api/v5/dataset/record/' + record.unique_id;
                     let record_data = await loadPage(record_url);
 
+                    // A non-public sample goes in no public export, even when the builder's
+                    //  account can see it.  Its Photoshop files still go in the private archive.
+                    let sample_public = api.isPublicRecord(record_data);
+                    if(!sample_public) {
+                        console.log('Non-public sample ' + record.unique_id + ': public exports skipped');
+                    }
+
                     // Only process if record UUID is in this set:
                     // Process Sample Images for All Records
-                    if(!hi_res.only) {
+                    if(!hi_res.only && sample_public) {
                         await processSampleImages(record_data);
                     }
 
@@ -129,10 +136,15 @@ async function app() {
                         // Hi-Res sample photos (a linked database, not a template child, so
                         //  it's recognised by its own database uuid)
                         if(child_record !== undefined && child_record.database_uuid === hi_res.database_uuid) {
-                            await processHiResPhotos(child_record, job_base_url);
+                            await processHiResPhotos(child_record, job_base_url,
+                                sample_public && api.isPublicRecord(child_record));
                         }
                         // RRUFF_FILE_ONLY=hi_res (dev): nothing else
                         if(hi_res.only) {
+                            continue;
+                        }
+                        // Everything below goes in public zips: public records only
+                        if(!sample_public || !api.isPublicRecord(child_record)) {
                             continue;
                         }
 
@@ -150,7 +162,9 @@ async function app() {
                                         // Maybe do a search here?
                                         // console.log('RAMAN Record found');
                                         let raman_file_record = raman_record['records_' + raman_record.template_uuid][j];
-                                        await processRamanFiles(raman_file_record);
+                                        if(api.isPublicRecord(raman_file_record)) {
+                                            await processRamanFiles(raman_file_record);
+                                        }
                                     }
                                 }
                             }
@@ -170,7 +184,9 @@ async function app() {
                                         // Maybe do a search here?
                                         // console.log('RAMAN Record found');
                                         let raman_file_record = raman_record['records_' + raman_record.template_uuid][j];
-                                        await processRamanFiles(raman_file_record);
+                                        if(api.isPublicRecord(raman_file_record)) {
+                                            await processRamanFiles(raman_file_record);
+                                        }
                                     }
                                 }
                             }
@@ -181,7 +197,9 @@ async function app() {
                             child_record['records_' + child_record.template_uuid],
                             template_uuids['powder_child']
                         );
-                        await processFiles(record);
+                        if(record !== undefined && api.isPublicRecord(record)) {
+                            await processFiles(record);
+                        }
 
                         // Chemistry Files
                         if(child_record.template_uuid === template_uuids['chemistry_child']) {
@@ -194,7 +212,9 @@ async function app() {
                             child_record['records_' + child_record.template_uuid],
                             template_uuids['infrared_child']
                         );
-                        await processFiles(record);
+                        if(record !== undefined && api.isPublicRecord(record)) {
+                            await processFiles(record);
+                        }
                     }
 
                     // Output written: from here on a retry only reports progress
@@ -316,8 +336,11 @@ function countStagedFiles(kind_dir) {
  *
  * @param hr_record  the Hi-Res record, from the sample record's JSON
  * @param base_url   the ODR base url (job's base_url), for API downloads
+ * @param record_public  whether the sample and this Hi-Res record are both public.  When not, the
+ *                   public kind (JPEG) stages nothing and clears what it staged before; the
+ *                   private kind (Photoshop) is staged as usual.
  */
-async function processHiResPhotos(hr_record, base_url) {
+async function processHiResPhotos(hr_record, base_url, record_public) {
     let fields = hr_record['fields_' + (hr_record.template_uuid || hr_record.database_uuid)];
     if(fields === undefined) return;
 
@@ -351,7 +374,7 @@ async function processHiResPhotos(hr_record, base_url) {
             let file = field.files[j];
             let meta = file._file_metadata || {};
             let is_public = new Date(meta._public_date) <= now;
-            if(!kind.include_non_public && !is_public) continue;
+            if(!kind.include_non_public && !(is_public && record_public)) continue;
 
             // The original name, without any path; made unique within this folder
             let name = path.basename(String(file.original_name || ('File_' + file.id)));
@@ -872,6 +895,10 @@ async function wgetFile(url, filename) {
             console.log('stderr: ' + stderr);
             if (error !== null) {
                 console.log('exec error: ' + error);
+                // wget -O creates (or truncates) the file before it knows the download failed. A
+                //  refused download (a non-public file: 403/404) would leave an empty file under the
+                //  file's real name, and the finisher would put it in a public zip. Remove it.
+                fs.unlink(filename, function () {});
             }
         }
     );

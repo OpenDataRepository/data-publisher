@@ -1,4 +1,5 @@
 require('./dev_env');  // load .env + relax Node TLS for self-signed dev hosts
+const redact = require('./redact');  // keep credentials out of the logs
 /* jshint esversion: 8 */
 
 const api = require('./api_client');
@@ -30,7 +31,7 @@ async function app() {
                     data = JSON.parse(job.data);
 
                     console.log('Starting job: ' + job.id);
-                    console.log('Job Data: ', job);
+                    console.log('Job Data: ', redact(job));
 
                     // throw Error('Break for debugging.');
                     /*

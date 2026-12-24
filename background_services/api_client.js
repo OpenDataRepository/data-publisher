@@ -15,6 +15,7 @@
  *  tube, carrying the progress state (STATE_KEYS) so the next attempt skips completed work.
  */
 const https = require('https');
+const redact = require('./redact');  // keep credentials out of the logs
 const crypto = require('crypto');
 
 const CONNECTION_ERROR_CODES = ['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ECONNREFUSED', 'ECONNABORTED', 'EAI_AGAIN'];
@@ -290,7 +291,7 @@ async function skipInvalidRecord(err, job, record, prefix, token, worker) {
     }
     if(!record || typeof record !== 'object') {
         console.log('INVALID RECORD: job ' + job.id + ' on ' + worker + ' has an unreadable payload: '
-            + message + ' -- data starts: ' + String(job.data).slice(0, 200));
+            + message + ' -- data starts: ' + redact(String(job.data)).slice(0, 200));
         return;
     }
 
@@ -333,7 +334,27 @@ async function skipInvalidRecord(err, job, record, prefix, token, worker) {
     }
 }
 
+/**
+ * Whether a record from the API's record JSON is public: its _record_metadata._public_date has
+ *  passed.  ODR marks a non-public record with a public date of 2200-01-01.
+ *
+ * The API returns non-public records too when the builder's account may see them (an admin, or
+ *  a "View All" group), so the builders check this themselves before anything goes into a public
+ *  export.  A record without metadata counts as not public.
+ *
+ * @param {object} record_data   a record (or child/linked record) from /api/v5/dataset/record
+ * @returns {boolean}
+ */
+function isPublicRecord(record_data) {
+    if(!record_data || !record_data._record_metadata) return false;
+    let public_date = record_data._record_metadata._public_date;
+    if(typeof public_date !== 'string' || public_date === '') return false;
+    let when = new Date(public_date.replace(' ', 'T'));
+    return !isNaN(when.getTime()) && when <= new Date();
+}
+
 module.exports = {
+    isPublicRecord,
     apiCall,
     postWorkerJob,
     requeueIfConnectionError,

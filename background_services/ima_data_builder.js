@@ -1,4 +1,5 @@
 require('./dev_env');  // load .env + relax Node TLS for self-signed dev hosts
+const redact = require('./redact');  // keep credentials out of the logs
 /* jshint esversion: 8 */
 
 const api = require('./api_client');
@@ -721,7 +722,7 @@ async function app() {
                     // A dropped connection before any jobs were queued: put the job back and run it again
                     await api.requeueIfConnectionError(e, client, tube, job, data);
                     client.deleteJob(job.id).onSuccess(function() {
-                        console.log('Deleted (' + Date.now() + '): ' , job);
+                        console.log('Deleted (' + Date.now() + '): ' , redact(job));
                         resJob();
                     });
                 }

@@ -3,6 +3,7 @@
  */
 
 const puppeteer = require('puppeteer');
+const redact = require('./redact');  // keep credentials out of the logs
 const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
@@ -68,7 +69,7 @@ async function app() {
     client.watch(tube).onSuccess(function(data) {
         function resJob() {
             client.reserve().onSuccess(async function(job) {
-                console.log('Reserved (' + Date.now() + '): ' , job);
+                console.log('Reserved (' + Date.now() + '): ' , redact(job));
 
                 try {
                     let data = JSON.parse(job.data)
@@ -77,7 +78,7 @@ async function app() {
                     await buildGraph(data.site_baseurl, data.odr_web_dir, data.builder_filepath, data.graph_filepath, data.selector, data.files_to_delete);
 
                     client.deleteJob(job.id).onSuccess(function(del_msg) {
-                        console.log('Deleted (' + Date.now() + '): ' , job);
+                        console.log('Deleted (' + Date.now() + '): ' , redact(job));
                         // console.log('message', del_msg);
                         resJob();
                     });
@@ -86,7 +87,7 @@ async function app() {
                     // TODO need to put job as unfinished - maybe not due to errors
                     console.log('Error occurred: ', e);
                     client.deleteJob(job.id).onSuccess(function(del_msg) {
-                        console.log('Deleted (' + Date.now() + '): ' , job);
+                        console.log('Deleted (' + Date.now() + '): ' , redact(job));
                         // console.log('message', del_msg);
                         // console.log('message', del_msg);
                         resJob();

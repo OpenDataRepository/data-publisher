@@ -128,6 +128,16 @@ async function app() {
 
                     // Need to get token??
                     let record_data = await loadPage(record_url);
+                    // A non-public record goes in no public list, even when the builder's account can
+                    //  see it: count it as done and move on
+                    if(!api.isPublicRecord(record_data)) {
+                        console.log('Non-public record ' + record.unique_id + ': skipped');
+                        await api.postWorkerJob(record.api_worker_job_url, record.tracked_job_id, 'References_', record, token);
+                        client.deleteJob(job.id).onSuccess(function(del_msg) {
+                            resJob();
+                        });
+                        return;
+                    }
                     // console.log(record_data);
 
                     // throw Error('Break for debug.');

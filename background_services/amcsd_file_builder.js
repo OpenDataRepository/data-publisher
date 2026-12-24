@@ -108,8 +108,14 @@ async function app() {
 
                     console.log('Record Data: ', record_data);
 
-                    // AMCSD record has only fields
-                    let fields = record_data['fields_' + record_data.database_uuid];
+                    // AMCSD record has only fields.  A non-public record goes in no public zip,
+                    //  even when the builder's account can see it.
+                    let fields = api.isPublicRecord(record_data)
+                        ? record_data['fields_' + record_data.database_uuid]
+                        : [];
+                    if(!api.isPublicRecord(record_data)) {
+                        console.log('Non-public AMCSD record ' + record.unique_id + ': skipped');
+                    }
                     for(let i = 0; i < fields.length; i++) {
                         let field = fields[i];
                         if(field['field_' + template_uuids['amc_file']] !== undefined) {
@@ -274,6 +280,10 @@ async function wgetFile(url, filename) {
             console.log('stderr: ' + stderr);
             if (error !== null) {
                 console.log('exec error: ' + error);
+                // wget -O creates (or truncates) the file before it knows the download failed. A
+                //  refused download (a non-public file: 403/404) would leave an empty file under the
+                //  file's real name, and the finisher would put it in a public zip. Remove it.
+                fs.unlink(filename, function () {});
             }
         }
     );
