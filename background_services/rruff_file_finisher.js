@@ -130,9 +130,25 @@ async function app() {
                             //  per RRUFF ID group -- hi_res_photoshop/R0605/... becomes
                             //  Hi-Res_Photoshop_R0605.zip, 4-16 GB each -- outside the web root
                             if(!data._files_done) {
-                                zipHiResPhotoshop(
+                                zipGroups(
                                     base_path + '/hi_res_photoshop',
-                                    '/home/rruff/data-publisher/app/rruff_private_archives/hi_res_photoshop'
+                                    '/home/rruff/data-publisher/app/rruff_private_archives/hi_res_photoshop',
+                                    'Hi-Res_Photoshop_'
+                                );
+                            }
+                            // Reference PDFs (rruff_file_builder.js): the public ones in one public
+                            //  zip; all of them, public or not, in PRIVATE archives of 1,000
+                            //  Reference IDs each -- reference_pdfs/all/00000-00999/ becomes
+                            //  Reference_PDFs_00000-00999.zip
+                            if(!data._files_done) {
+                                zipFolder(
+                                    base_path + '/reference_pdfs/public',
+                                    web_path + '/reference_pdfs/Reference_PDFs.zip'
+                                );
+                                zipGroups(
+                                    base_path + '/reference_pdfs/all',
+                                    '/home/rruff/data-publisher/app/rruff_private_archives/reference_pdfs',
+                                    'Reference_PDFs_'
                                 );
                             }
 
@@ -204,10 +220,30 @@ async function apiCall(api_url, post_data, method) {
 }
 
 /**
- * Zips each group folder under staged_dir into <archive_dir>/Hi-Res_Photoshop_<group>.zip, and
- * removes archives whose group folder is gone.
+ * Zips everything in dir_path into file_name (made to match: -FS drops files no longer there).
+ * "." rather than "*": a folder of 20,000 files is too long a command line.
  */
-function zipHiResPhotoshop(staged_dir, archive_dir) {
+function zipFolder(dir_path, file_name) {
+    if(!fs.existsSync(dir_path) || isEmpty(dir_path)) return;
+    console.log('Zipping: ', dir_path, ' to ', file_name);
+    console.log('Zip Start: ', new Date().toISOString() );
+    fs.mkdirSync(require('path').dirname(file_name), { recursive: true });
+    try {
+        execSync('zip -FSr ' + file_name + ' . -x "*.part"', { cwd: dir_path, stdio: 'ignore' });
+    }
+    catch (e) {
+        if(e.status !== 12) {
+            console.log('Error occurred: ', e);
+        }
+    }
+    console.log('Zip End: ', new Date().toISOString() );
+}
+
+/**
+ * Zips each group folder under staged_dir into <archive_dir>/<prefix><group>.zip, and removes
+ * archives whose group folder is gone.
+ */
+function zipGroups(staged_dir, archive_dir, prefix) {
     if(!fs.existsSync(staged_dir)) return;
     fs.mkdirSync(archive_dir, { recursive: true });
 
@@ -217,23 +253,13 @@ function zipHiResPhotoshop(staged_dir, archive_dir) {
             && !isEmpty(staged_dir + '/' + name);
     });
     for(let group of groups) {
-        let file_name = archive_dir + '/Hi-Res_Photoshop_' + group + '.zip';
-        console.log('Zipping: ', staged_dir + '/' + group, ' to ', file_name);
-        console.log('Zip Start: ', new Date().toISOString() );
-        try {
-            execSync('zip -FSr ' + file_name + ' * -x "*.part"', { cwd: staged_dir + '/' + group, stdio: 'ignore' });
-        }
-        catch (e) {
-            if(e.status !== 12) {
-                console.log('Error occurred: ', e);
-            }
-        }
-        console.log('Zip End: ', new Date().toISOString() );
+        zipFolder(staged_dir + '/' + group, archive_dir + '/' + prefix + group + '.zip');
     }
 
     for(let archive of fs.readdirSync(archive_dir)) {
-        let m = archive.match(/^Hi-Res_Photoshop_(.+)\.zip$/);
-        if(m && groups.indexOf(m[1]) === -1) {
+        if(archive.indexOf(prefix) !== 0 || !/\.zip$/.test(archive)) continue;
+        let group = archive.substring(prefix.length, archive.length - 4);
+        if(groups.indexOf(group) === -1) {
             console.log('Removing archive for a group that no longer has files: ', archive);
             fs.unlinkSync(archive_dir + '/' + archive);
         }

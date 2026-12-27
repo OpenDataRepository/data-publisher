@@ -987,6 +987,18 @@ class FacadeController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstra
         );
         $full_rruff_url = $baseurl . $full_rruff_url;
 
+        // Every reference (or, for an update, the recently changed ones), for the reference PDF
+        //  zips (rruff_file_builder.js)
+        $references_url = $this->generateUrl(
+            $route_name,
+            [
+                'datatype_uuid' => $this->getParameter('reference_database_uuid'),
+                'version' => 'v5',
+                'recent' => $recent
+            ]
+        );
+        $references_url = $baseurl . $references_url;
+
 
         $route_name = 'odr_api_recently_modified_file_list';
         $rruff_modified_files_url = $this->generateUrl(
@@ -1038,6 +1050,7 @@ class FacadeController extends \Symfony\Bundle\FrameworkBundle\Controller\Abstra
 
         $job_data['recent'] = $recent;
         $job_data['full_rruff_url'] = $full_rruff_url;
+        $job_data['references_url'] = $references_url;
         $job_data['rruff_modified_files_url'] = $rruff_modified_files_url;
         $job_data['api_login_url'] = $api_login_url;
 

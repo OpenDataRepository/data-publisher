@@ -104,6 +104,22 @@ async function app() {
                         return;
                     }
 
+                    // A reference (queued by rruff_record_analyzer.js), not a sample
+                    if(record.export_type === 'reference_pdf') {
+                        if(exportWanted('reference_pdfs')) {
+                            let reference_data = await loadPage(
+                                record.base_url + '/api/v5/dataset/record/' + record.unique_id
+                            );
+                            await processReferencePdf(reference_data, record.base_url);
+                        }
+                        record._output_done = true;
+                        await api.postWorkerJob(record.api_worker_job_url, record.tracked_job_id, 'RRUFF_FILE_', record, token);
+                        client.deleteJob(job.id).onSuccess(function(del_msg) {
+                            resJob();
+                        });
+                        return;
+                    }
+
                     /*
                         path: ^/api/{version}/dataset/record/{record_uuid}
                      */
@@ -135,11 +151,13 @@ async function app() {
 
                         // Hi-Res sample photos (a linked database, not a template child, so
                         //  it's recognised by its own database uuid)
-                        if(child_record !== undefined && child_record.database_uuid === hi_res.database_uuid) {
+                        if(child_record !== undefined && child_record.database_uuid === hi_res.database_uuid
+                            && exportWanted('hi_res')
+                        ) {
                             await processHiResPhotos(child_record, job_base_url,
                                 sample_public && api.isPublicRecord(child_record));
                         }
-                        // RRUFF_FILE_ONLY=hi_res (dev): nothing else
+                        // RRUFF_FILE_ONLY set (dev): none of the other sample exports
                         if(hi_res.only) {
                             continue;
                         }
@@ -302,10 +320,18 @@ template_uuids['processed_broad_scan_raman_file'] = 'dd805d174cda22a92f1238ae16d
       PRIVATE archive per group (rruff_file_finisher.js), so non-public files are included and
       downloaded through the API with the builder's token.
 
-    Two settings in background_services/.env, for trying it out on a dev box (unset on production):
+    Settings in background_services/.env, for trying it out on a dev box (unset on production):
       HI_RES_SAMPLE_LIMIT=50     stage at most that many files of each kind
-      RRUFF_FILE_ONLY=hi_res     skip every other RRUFF export (sample images, Raman, powder...)
+      REFERENCE_PDF_LIMIT=50     stage at most that many reference PDFs
+      RRUFF_FILE_ONLY=hi_res     build only the exports listed (comma-separated: hi_res,
+                                 reference_pdfs); every other RRUFF export (sample images,
+                                 Raman, powder...) is skipped
  */
+const only_exports = (process.env.RRUFF_FILE_ONLY || '').split(',').map(s => s.trim()).filter(Boolean);
+function exportWanted(name) {
+    return only_exports.length === 0 || only_exports.indexOf(name) !== -1;
+}
+
 const hi_res = {
     database_uuid: '354471fc9067d3a221ae8ca58d7e',
     rruff_id_field: 'f365cd34810606dd8a086398a047',
@@ -316,8 +342,186 @@ const hi_res = {
         'ea5b9db79992852c8f9501f67287': { folder: 'hi_res_photoshop', grouped: true, include_non_public: true },
     },
     sample_limit: parseInt(process.env.HI_RES_SAMPLE_LIMIT || '0', 10) || 0,
-    only: process.env.RRUFF_FILE_ONLY === 'hi_res',
+    // RRUFF_FILE_ONLY set: the sample exports other than Hi-Res are skipped
+    only: only_exports.length > 0,
 };
+
+/*
+    Reference PDFs (database "References", not linked from the samples: rruff_record_analyzer.js
+    queues every reference as its own job, export_type 'reference_pdf')
+
+    Every reference's "File" PDF, public or not, is staged in reference_pdfs/all/<group>/, where
+    <group> is a block of 1,000 Reference IDs (00000-00999, 01000-01999...).  When the PDF and its
+    reference are both public it is also hard-linked (no second copy on disk) into
+    reference_pdfs/public/.  rruff_file_finisher.js zips:
+      public/       -> the public zipped_data_files/reference_pdfs/Reference_PDFs.zip
+      all/<group>/  -> PRIVATE rruff_private_archives/reference_pdfs/Reference_PDFs_<group>.zip
+    Non-public PDFs are downloaded through the API with the builder's token.
+
+    File name: <Reference ID>_<original name>_<article title, 80 characters>_<record uuid>.pdf
+    The record uuid keeps every name unique, and finds a reference's old copies when its PDF,
+    title or Reference ID changes.
+ */
+const reference_pdfs = {
+    file_field: '24f66484dac4d59f6b6048b0ced2',          // "File" (template field uuids)
+    title_field: 'dbf1b342812f12c1b750b036b201',         // "Article Title"
+    reference_id_field: '72a950a4705a83547020834a1ce8',  // "Reference ID"
+    group_size: 1000,
+    title_length: 80,
+    limit: parseInt(process.env.REFERENCE_PDF_LIMIT || '0', 10) || 0,
+};
+
+/**
+ * Letters, digits and hyphens of text (accents dropped), the rest as single underscores, cut
+ * to max characters
+ */
+function cleanNamePart(text, max) {
+    return String(text === undefined || text === null ? '' : text)
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^A-Za-z0-9-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .substring(0, max)
+        .replace(/_+$/, '');
+}
+
+/**
+ * <Reference ID>_<original name>_<title>_<record uuid>[_<file uuid>].<ext>  (the file uuid only
+ * for a reference's second and later files)
+ */
+function referencePdfName(reference_id, original_name, title, record_uuid, extra) {
+    let base = path.basename(String(original_name || 'reference.pdf'));
+    let ext = path.extname(base);
+    let stem = path.basename(base, ext);
+    ext = ext.replace(/[^A-Za-z0-9.]/g, '').toLowerCase();
+    if(ext === '' || ext === '.') ext = '.pdf';
+    let parts = [
+        reference_id === null ? '' : String(reference_id),
+        cleanNamePart(stem, 120),
+        cleanNamePart(title, reference_pdfs.title_length),
+        record_uuid,
+        extra || ''
+    ];
+    return parts.filter(Boolean).join('_') + ext;
+}
+
+/**
+ * 00000-00999 for Reference IDs 0-999, and so on; "other" without one
+ */
+function referencePdfGroup(reference_id) {
+    if(reference_id === null) return 'other';
+    let start = Math.floor(reference_id / reference_pdfs.group_size) * reference_pdfs.group_size;
+    return String(start).padStart(5, '0') + '-' + String(start + reference_pdfs.group_size - 1).padStart(5, '0');
+}
+
+/**
+ * Makes link_path a hard link to file_path (a copy if the filesystem won't link)
+ */
+function linkStagedFile(file_path, link_path) {
+    try {
+        if(fs.statSync(link_path).ino === fs.statSync(file_path).ino) return;
+    } catch(e) {}
+    try { fs.unlinkSync(link_path); } catch(e) {}
+    try {
+        fs.linkSync(file_path, link_path);
+    } catch(e) {
+        fs.copyFileSync(file_path, link_path);
+    }
+}
+
+function referenceField(fields, template_field_uuid) {
+    for(let i = 0; i < fields.length; i++) {
+        let field = fields[i][Object.keys(fields[i])[0]];
+        if(field && field.template_field_uuid === template_field_uuid) return field;
+    }
+    return undefined;
+}
+
+/**
+ * Stages one reference's PDF(s) (see reference_pdfs above), and deletes that reference's other
+ * staged copies: an old name, an old group, or a public copy of a PDF that is no longer public.
+ *
+ * @param ref_record  the reference's record JSON (/api/v5/dataset/record/<uuid>)
+ * @param base_url    the ODR base url (job's base_url), for API downloads
+ */
+async function processReferencePdf(ref_record, base_url) {
+    if(!ref_record || typeof ref_record.record_uuid !== 'string'
+        || !/^[0-9a-f]{20,40}$/.test(ref_record.record_uuid)
+    ) {
+        return;
+    }
+    let record_uuid = ref_record.record_uuid;
+    let fields = ref_record['fields_' + ref_record.template_uuid]
+        || ref_record['fields_' + ref_record.database_uuid] || [];
+
+    let id_field = referenceField(fields, reference_pdfs.reference_id_field);
+    let reference_id = id_field ? parseInt(id_field.value, 10) : NaN;
+    if(isNaN(reference_id) || reference_id < 0) reference_id = null;
+    let title_field = referenceField(fields, reference_pdfs.title_field);
+    let title = title_field ? title_field.value : '';
+    let file_field = referenceField(fields, reference_pdfs.file_field);
+    let files = (file_field && Array.isArray(file_field.files)) ? file_field.files : [];
+
+    let root = path.join(base_fs_path, 'reference_pdfs');
+    let folder = path.join(root, 'all', referencePdfGroup(reference_id));
+    let public_folder = path.join(root, 'public');
+    let record_public = api.isPublicRecord(ref_record);
+    let now = new Date();
+    let keep = {};
+
+    for(let j = 0; j < files.length; j++) {
+        let file = files[j];
+        let meta = file._file_metadata || {};
+        let is_public = new Date(meta._public_date) <= now;
+        let name = referencePdfName(reference_id, file.original_name, title, record_uuid,
+            j > 0 ? file.file_uuid : '');
+        let target = path.join(folder, name);
+
+        if(!isFileUpToDate(target, meta._create_date)) {
+            if(reference_pdfs.limit > 0 && countStagedFiles(path.join(root, 'all')) >= reference_pdfs.limit) {
+                // Sample run: enough already
+                continue;
+            }
+            fs.mkdirSync(folder, { recursive: true });
+            try {
+                if(is_public) {
+                    console.log('Download reference PDF: ', file.href, ' (' + file.file_size + ' bytes)');
+                    await downloadFile(file.href, target);
+                }
+                else {
+                    // Not public: through the API, as the builder's user
+                    let api_url = base_url + '/api/v5/file/' + file.file_uuid;
+                    console.log('Download reference PDF (API): ', api_url, ' (' + file.file_size + ' bytes)');
+                    await downloadFile(api_url, target, ['--header=Authorization: Bearer ' + token]);
+                }
+            }
+            catch(e) {
+                // An older copy, if there is one, stays until a download works
+                console.log('Error downloading reference PDF: ', name, e.message || e);
+            }
+        }
+        if(!fs.existsSync(target)) continue;
+        keep[target] = true;
+
+        if(is_public && record_public) {
+            fs.mkdirSync(public_folder, { recursive: true });
+            let public_copy = path.join(public_folder, name);
+            linkStagedFile(target, public_copy);
+            keep[public_copy] = true;
+        }
+    }
+
+    // This reference's other copies
+    let old_copies = fg.sync(
+        ['all/*/*_' + record_uuid + '.*', 'all/*/*_' + record_uuid + '_*', 'public/*_' + record_uuid + '.*', 'public/*_' + record_uuid + '_*'],
+        { cwd: root, absolute: true, onlyFiles: true, ignore: ['**/*.part'] }
+    );
+    for(let old_copy of old_copies) {
+        if(!keep[path.resolve(old_copy)]) {
+            console.log('Deleting reference PDF: ', old_copy);
+            fs.unlinkSync(old_copy);
+        }
+    }
+}
 
 /**
  * Number of files already staged under a kind's folder, for HI_RES_SAMPLE_LIMIT

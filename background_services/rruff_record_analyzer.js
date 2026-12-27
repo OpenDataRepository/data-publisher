@@ -24,6 +24,43 @@ const rruff_file_finisher_tube = 'odr_rruff_file_finisher';
 
 let token = '';
 
+// RRUFF_FILE_ONLY (background_services/.env, dev only): a comma-separated list of the exports
+//  to build, e.g. "hi_res" or "reference_pdfs".  Unset: everything.
+const only_exports = (process.env.RRUFF_FILE_ONLY || '').split(',').map(s => s.trim()).filter(Boolean);
+function exportWanted(name) {
+    return only_exports.length === 0 || only_exports.indexOf(name) !== -1;
+}
+
+// Reference PDFs are staged here (see rruff_file_builder.js)
+const reference_pdf_path = '/home/rruff/data-publisher/app/rruff_files/reference_pdfs';
+
+/**
+ * Full rebuild: deletes staged reference PDFs whose reference is no longer in the list (deleted,
+ * or no longer visible to the build's account).  The file names end in the record uuid.
+ */
+function pruneReferencePdfs(record_uuids) {
+    let keep = new Set(record_uuids);
+    let removed = 0;
+    for(let dir of listDirs(reference_pdf_path + '/all').concat([reference_pdf_path + '/public'])) {
+        if(!fs.existsSync(dir)) continue;
+        for(let name of fs.readdirSync(dir)) {
+            let m = name.match(/_([0-9a-f]{20,40})(?:_[0-9a-f]+)?\.[A-Za-z0-9]+$/);
+            if(m && !keep.has(m[1])) {
+                fs.unlinkSync(dir + '/' + name);
+                removed++;
+            }
+        }
+    }
+    console.log('Reference PDFs of references no longer listed: removed ' + removed);
+}
+
+function listDirs(parent) {
+    if(!fs.existsSync(parent)) return [];
+    return fs.readdirSync(parent, { withFileTypes: true })
+        .filter(e => e.isDirectory())
+        .map(e => parent + '/' + e.name);
+}
+
 function delay(time) {
     return new Promise(function(resolve) {
         setTimeout(resolve, time);
@@ -199,8 +236,10 @@ async function app() {
 
 
                     // Get RRUFF Records
+                    let is_update = false;
                     if(data.full_rruff_url.match(/999999$/)) {
                         // This is an update - calculate time since last update
+                        is_update = true;
                         console.log('Checking last_updated.txt');
                         let stats = fs.statSync(
                             file_basepath + 'last_updated.txt'
@@ -209,6 +248,9 @@ async function app() {
 
                         // TODO Remove the hardcoded time
                         data.full_rruff_url = data.full_rruff_url.replace(/99999999/,mtime);
+                        if(data.references_url) {
+                            data.references_url = data.references_url.replace(/99999999/,mtime);
+                        }
                         console.log('Updating files modified since: ' + mtime);
 
                         // Need to add a specific call to get deleted files (include deleted somehow)
@@ -300,6 +342,35 @@ async function app() {
                         // console.log('RRUFF FILE Record Job ID: ', jobId);
 
                         job_count++;
+                    }
+
+                    // Reference PDFs: one job per reference, in the same tube; the builder
+                    //  tells them apart by export_type
+                    if(data.references_url && exportWanted('reference_pdfs')) {
+                        console.log('References: ', data.references_url);
+                        let reference_data = await loadPage(data.references_url);
+                        let references = (reference_data && Array.isArray(reference_data.records))
+                            ? reference_data.records : [];
+                        console.log('REFERENCE RECORDS: ', references.length);
+                        if(!is_update && references.length > 0) {
+                            // Full rebuild (an update lists only the changed references)
+                            pruneReferencePdfs(references.map(r => r.unique_id));
+                        }
+                        for(let i = 0; i < references.length; i++) {
+                            let reference = references[i];
+                            reference.export_type = 'reference_pdf';
+                            reference.api_user = data.api_user;
+                            reference.api_key = data.api_key;
+                            reference.api_login_url = data.api_login_url;
+                            reference.api_worker_job_url = data.api_worker_job_url;
+                            reference.api_job_status_url = data.api_job_status_url;
+                            reference.tracked_job_id = tracked_job.id;
+                            reference.file_extension = tmp_file_extension;
+                            reference.base_path = basepath;
+                            reference.base_url = data.base_url;
+                            await file_builder_client.put(JSON.stringify(reference));
+                            job_count++;
+                        }
                     }
 
                     console.log('Job Count: ', job_count);
