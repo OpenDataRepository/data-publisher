@@ -186,7 +186,8 @@ class ResettingController
             // Clear the reset token and persist (ODRUserManager hashes the new plainPassword)
             $user->setConfirmationToken(null);
             $user->setPasswordRequestedAt(null);
-            $user->setEnabled(true);
+            // Not setEnabled(true) any more: a disabled account is one an admin deleted, and
+            //  resetting the password must not bring it back (RefuseDisabledAccountsSubscriber)
             $this->user_manager->updateUser($user);
 
             return new RedirectResponse($this->router->generate('fos_user_security_login'));

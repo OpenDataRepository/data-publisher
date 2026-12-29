@@ -70,7 +70,8 @@
         "doctrine/annotations": "^2.0",
         "symfony/mailer": "7.4.*",
         "doctrine/doctrine-migrations-bundle": "^3.3",
-        "symfony/type-info": "^7.4"
+        "symfony/type-info": "^7.4",
+        "gesdinet/jwt-refresh-token-bundle": "^2.3"
     },
     "scripts": {
         "post-install-cmd": [

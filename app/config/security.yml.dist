@@ -22,6 +22,21 @@ security:
         # firewall per API version (v3/v4/v5) and per WP mount prefix (base, /odr,
         # /odr_rruff, /odr_data). Converted to the SF7 authenticator system — the
         # develop originals used `anonymous: true`, which was removed in Symfony 6.
+        # Refresh tokens: POST /api/v5/token/refresh {"refresh_token": "..."} returns a new JWT
+        # (and a new refresh token: they're single use).  POST /api/v5/token/revoke with the same
+        # body deletes the refresh token ("log out" for API clients).  This firewall has to come
+        # before login_v5, whose unanchored pattern would also match these paths.  The prefixed
+        # mounts (/odr, /odr_rruff, /odr_data) reach it too, as they do login_v5.
+        token_refresh_v5:
+            pattern: /api/v5/token/(refresh|revoke)$
+            stateless: true
+            provider: fos_userbundle
+            refresh_jwt:
+                check_path: api_token_refresh_v5
+                invalidate_token_on_logout: true
+            logout:
+                path: api_token_revoke_v5
+
         login_v5:
             pattern: /api/v5/token
             stateless: true

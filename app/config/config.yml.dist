@@ -133,6 +133,20 @@ lexik_jwt_authentication:
     public_key:       '%kernel.project_dir%/app/config/jwt/public.pem'  # required for token verification
     pass_phrase:      'opendatarepository' # required for token creation, usage of an environment variable is recommended
     token_ttl:        360000
+
+# Refresh tokens (gesdinet/jwt-refresh-token-bundle): an API client trades one at
+# POST /api/v5/token/refresh for a new JWT, so people and AI agents don't send the password again.
+# Each login response now also carries "refresh_token" (and its expiry); older clients ignore it.
+gesdinet_jwt_refresh_token:
+    refresh_token_class: ODR\OpenRepository\UserBundle\Entity\RefreshToken
+    ttl: 2592000                 # 30 days...
+    single_use: true             # ...each refresh hands back a new refresh token and drops the old one
+    single_use_ttl_update: true  # ...and the new one starts a fresh 30 days, so steady use never expires
+    max_tokens_per_user: 10      # signed-in devices per user; the least recently used is dropped
+    hash_tokens:
+        enabled: true            # store only a hash: a copy of the table can't be used to refresh
+        accept_stored_in_the_clear: false
+    return_expiration: true      # login/refresh responses include refresh_token_expiration
 snc_redis:
     clients:
         default:

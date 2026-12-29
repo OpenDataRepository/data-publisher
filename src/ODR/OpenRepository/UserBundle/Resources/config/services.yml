@@ -54,6 +54,10 @@ services:
         alias: odr.token_generator
         public: true
 
+    # Refuses every login and API request of a disabled ("deleted") account, on all firewalls
+    ODR\OpenRepository\UserBundle\Security\RefuseDisabledAccountsSubscriber:
+        tags: ['kernel.event_subscriber']
+
     # Login form controller (login_check/logout are handled by the firewall)
     ODR\OpenRepository\UserBundle\Controller\SecurityController:
         public: true

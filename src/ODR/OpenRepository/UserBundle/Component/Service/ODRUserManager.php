@@ -131,14 +131,36 @@ class ODRUserManager
         $user->setUsernameCanonical($this->canonicalize($user->getUsername()));
         $user->setEmailCanonical($this->canonicalize($user->getEmail()));
 
+        // A new password, or a disabled account, ends every API session the user has: their
+        //  refresh tokens are deleted, so scripts and AI agents have to log in again
+        $revoke_refresh_tokens = !$user->isEnabled();
         if (null !== $user->getPlainPassword() && '' !== $user->getPlainPassword()) {
             $user->setPassword($this->password_encoder->hashPassword($user, $user->getPlainPassword()));
             $user->eraseCredentials();
+            if (null !== $user->getId())
+                $revoke_refresh_tokens = true;
         }
 
         $this->em->persist($user);
         if ($andFlush)
             $this->em->flush();
+
+        if ($revoke_refresh_tokens)
+            $this->revokeRefreshTokens($user);
+    }
+
+    /**
+     * Deletes all of the user's API refresh tokens (see RefreshToken).  JWTs already issued still
+     * work until they expire.
+     *
+     * @param User $user
+     * @return int how many were deleted
+     */
+    public function revokeRefreshTokens(User $user)
+    {
+        return $this->em->createQuery(
+            'DELETE FROM ODR\OpenRepository\UserBundle\Entity\RefreshToken rt WHERE rt.username = :username'
+        )->setParameter('username', $user->getUserIdentifier())->execute();
     }
 
     /**
@@ -146,6 +168,7 @@ class ODRUserManager
      */
     public function deleteUser(User $user)
     {
+        $this->revokeRefreshTokens($user);
         $this->em->remove($user);
         $this->em->flush();
     }

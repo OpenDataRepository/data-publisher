@@ -40,6 +40,8 @@ class AppKernel extends Kernel
             new Snc\RedisBundle\SncRedisBundle(),
 
             new Lexik\Bundle\JWTAuthenticationBundle\LexikJWTAuthenticationBundle(),
+            // Refresh tokens for API clients (AI agents, scripts): POST /api/v5/token/refresh
+            new Gesdinet\JWTRefreshTokenBundle\GesdinetJWTRefreshTokenBundle(),
 
             new ODR\AdminBundle\ODRAdminBundle(),
             new ODR\OpenRepository\ApiBundle\ODROpenRepositoryApiBundle(),

@@ -1,3 +1,13 @@
+# Refresh tokens (gesdinet/jwt-refresh-token-bundle).  No controller: the token_refresh_v5
+# firewall in security.yml answers both before routing reaches one.
+api_token_refresh_v5:
+    path: /api/v5/token/refresh
+    methods: [POST]
+
+api_token_revoke_v5:
+    path: /api/v5/token/revoke
+    methods: [POST]
+
 api_login_check_v5:
     path: /api/v5/token
     methods: [POST]
