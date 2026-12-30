@@ -160,7 +160,9 @@ class WPAutoLoginSubscriber implements EventSubscriberInterface
                 if (!empty($odr_wordpress_user)) {
                     /** @var ODRUser $user */
                     $user = $this->user_manager->findUserByEmail($odr_wordpress_user);
-                    if($user) {
+                    // A disabled ("deleted") ODR account isn't logged in, even when its WordPress
+                    //  account still works (RefuseDisabledAccountsSubscriber covers the other logins)
+                    if($user && $user->isEnabled()) {
                         // var_dump($user, true);exit();
                         $event->getRequest()->attributes->set('integrated_user', $user);
                         // SF6/7 dropped the $credentials arg: UsernamePasswordToken is now

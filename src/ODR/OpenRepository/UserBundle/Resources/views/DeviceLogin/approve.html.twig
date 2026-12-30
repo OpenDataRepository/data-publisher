@@ -1,0 +1,83 @@
+{# The person's half of an "approve in the browser" API login (DeviceLoginController).
+   Written for someone who only asked their AI for something: say what is asking, what Allow
+   gives it, and how to take it back.  A page of its own, with its styles inline and no other
+   files: ODR's usual layout loads its CSS and scripts from paths that don't exist on every site
+   (on the WordPress-integrated RRUFF sites it showed unstyled), and a bare page looks untrustworthy
+   to the person who has to decide whether to click Allow. #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Connect your AI · {{ app.request.host }}</title>
+<style>
+    body { margin: 0; background: #f2f4f7; color: #1d2330; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .site { background: #1f3a5f; color: #fff; padding: 14px 24px; font-weight: 600; letter-spacing: .02em; }
+    .card { max-width: 560px; margin: 40px auto; background: #fff; border-radius: 10px; padding: 28px 32px; box-shadow: 0 2px 10px rgba(0,0,0,.08); }
+    h1 { font-size: 1.4em; margin: 0 0 16px; }
+    .code { font: 700 2em/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .15em; text-align: center; background: #f2f4f7; border-radius: 8px; padding: 14px; margin: 8px 0 18px; }
+    .account { color: #4a5568; font-size: .95em; margin-bottom: 18px; }
+    .warn { background: #fff8e6; border-left: 4px solid #e0a100; padding: 10px 14px; border-radius: 4px; }
+    .error { background: #fdecec; border-left: 4px solid #c53030; padding: 10px 14px; border-radius: 4px; }
+    .buttons { display: flex; gap: 12px; margin-top: 22px; }
+    button { font: inherit; font-weight: 600; border: 0; border-radius: 6px; padding: 10px 26px; cursor: pointer; }
+    .allow { background: #1f6f43; color: #fff; }
+    .deny { background: #e2e8f0; color: #1d2330; }
+    input[type=text] { font: inherit; font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: .1em; padding: 9px 12px; border: 1px solid #cbd2dc; border-radius: 6px; width: 10em; }
+    .small { color: #4a5568; font-size: .9em; }
+</style>
+</head>
+<body>
+<div class="site">{{ app.request.host }}</div>
+<div class="card">
+
+{% if user %}
+    <div class="account">Logged in as <strong>{{ user.email }}</strong></div>
+{% endif %}
+
+{% if error %}
+    <p class="error">{{ error }}</p>
+{% endif %}
+
+{% if result == 'allowed' %}
+    <h1>Done</h1>
+    <p>Your AI can now use your account on {{ app.request.host }}.</p>
+    <p><strong>Go back to your AI and tell it you clicked Allow.</strong> You can close this page.</p>
+    <p class="small">To end this later, ask your AI to log out, or change your password. It also
+        ends by itself after about a month without use.</p>
+
+{% elseif result == 'denied' %}
+    <h1>Denied</h1>
+    <p>Nothing was shared. You can close this page.</p>
+
+{% elseif login %}
+    <h1>Allow your AI to use your account?</h1>
+    <p>An AI app{% if login.clientName %} calling itself <strong>{{ login.clientName }}</strong>{% endif %}
+        asked to use your account on {{ app.request.host }}. Your AI should be showing this code:</p>
+    <div class="code">{{ login.userCode }}</div>
+    <p>If you allow it, the AI can see and change whatever your account can, until it logs out,
+        you change your password, or about a month passes without use.</p>
+    <p class="warn"><strong>Only click Allow if you asked your AI to connect just now and the
+        codes match.</strong></p>
+    <form action="{{ path('odr_ai_connect') }}" method="post">
+        <input type="hidden" name="code" value="{{ login.userCode }}">
+        <input type="hidden" name="_token" value="{{ csrf_token }}">
+        <div class="buttons">
+            <button type="submit" name="decision" value="allow" class="allow">Allow</button>
+            <button type="submit" name="decision" value="deny" class="deny">Deny</button>
+        </div>
+    </form>
+
+{% elseif not error %}
+    <h1>Connect your AI</h1>
+    <p>Type the code your AI is showing you.</p>
+    <form action="{{ path('odr_ai_connect') }}" method="get">
+        <input name="code" type="text" placeholder="BCDF-GHJK" autocomplete="off" required>
+        <button type="submit" class="allow">Continue</button>
+    </form>
+{% endif %}
+
+</div>
+</body>
+</html>

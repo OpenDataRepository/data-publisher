@@ -2,6 +2,34 @@
 
 #-----------------------------------------
 #
+# "Approve in the browser" logins for API clients such as AI agents, and the AI agent guide
+# (ODR\OpenRepository\UserBundle\Controller\DeviceLoginController).  The person's approval
+# page is odr_ai_connect in the user bundle's routing.yml.
+#
+#-----------------------------------------
+odr_api_device_login_start:     # /api/v5/token/... is public (security.yml access_control)
+  path: /api/v5/token/device
+  defaults: { _controller: ODR\OpenRepository\UserBundle\Controller\DeviceLoginController::startAction }
+  methods: [ POST ]
+
+odr_api_device_login_poll:
+  path: /api/v5/token/device/poll
+  defaults: { _controller: ODR\OpenRepository\UserBundle\Controller\DeviceLoginController::pollAction }
+  methods: [ POST ]
+
+odr_api_ai_guide:               # public by its own access_control rule
+  path: /api/v5/ai-guide
+  defaults: { _controller: ODR\OpenRepository\UserBundle\Controller\DeviceLoginController::guideAction }
+  methods: [ GET ]
+
+odr_api_ai_guide_script:
+  path: /api/v5/ai-guide/odr.py
+  defaults: { _controller: ODR\OpenRepository\UserBundle\Controller\DeviceLoginController::scriptAction }
+  methods: [ GET ]
+
+
+#-----------------------------------------
+#
 # API Controller
 #
 #-----------------------------------------

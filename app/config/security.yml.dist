@@ -223,6 +223,8 @@ security:
         - { path: '^/api/v[0-9]+/search/template/[a-z0-9]+(\.[a-z]+)?$', role: PUBLIC_ACCESS }
         - { path: '^/api/v[0-9]+/search/database/[a-z0-9]+(\.[a-z]+)?$', role: PUBLIC_ACCESS }
 
+        # The AI agent guide and its script (DeviceLoginController), readable without a login
+        - { path: '^/api/v5/ai-guide(/odr\.py)?$', role: PUBLIC_ACCESS }
         - { path: ^/api,       role: IS_AUTHENTICATED_FULLY }
 
 ##########

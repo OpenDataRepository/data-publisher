@@ -83,3 +83,17 @@ services:
             $from_email: '%mailer_from_email%'
             $reset_token_ttl: 86400
         tags: ['controller.service_arguments']
+
+    # "Approve in the browser" logins for API clients (AI agents), and the AI agent guide
+    ODR\OpenRepository\UserBundle\Controller\DeviceLoginController:
+        public: true
+        arguments:
+            $em: '@doctrine.orm.entity_manager'
+            $twig: '@twig'
+            $router: '@router'
+            $token_storage: '@security.token_storage'
+            $csrf: '@security.csrf.token_manager'
+            $success_handler: '@lexik_jwt_authentication.handler.authentication_success'
+            $params: '@parameter_bag'
+            $project_dir: '%kernel.project_dir%'
+        tags: ['controller.service_arguments']

@@ -101,3 +101,5 @@ rector.phar
 # Scratch space for generated per-server data that isn't cache and isn't web-exposed
 # (e.g. the wordpress theme's search allowlist index)
 /var/tmp/
+# backups made by setup_api_refresh_tokens.sh (live config, never commit)
+/app/config/*.bak.*

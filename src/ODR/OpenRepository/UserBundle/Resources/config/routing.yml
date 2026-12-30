@@ -57,3 +57,10 @@ odr_save_fragment:
 odr_redirect:
     path:  /redirect
     defaults: { _controller: ODR\OpenRepository\UserBundle\Controller\UtilityController::redirectAction }
+
+# "Approve in the browser" API logins: the person sees what is asking and clicks Allow or Deny.
+#  The API half is in AdminBundle's api.yml (odr_api_device_login_*).
+odr_ai_connect:
+    path:  /ai-connect
+    defaults: { _controller: ODR\OpenRepository\UserBundle\Controller\DeviceLoginController::approveAction }
+    methods: [ GET, POST ]
