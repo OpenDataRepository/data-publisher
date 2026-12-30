@@ -105,9 +105,11 @@ php composer.phar install --no-interaction
   `composer.lock`. `update` re-resolves every dependency to the newest allowed and rewrites the lock —
   never run it on staging/prod. (Only run `update` deliberately on a dev box when you *intend* to move
   dependency versions, then commit the regenerated lock.)
-- This runs the **incenteev parameter handler** (`post-install-cmd`), which interactively reconciles
-  `app/config/parameters.yml` against `parameters.yml.dist` — it will prompt for any **new** parameter
-  keys and keep your existing values. See [§5](#5-reconcile-active-config).
+- Composer no longer touches `app/config/parameters.yml`. The incenteev parameter handler used to
+  run after every install and update. It rewrote the file from `parameters.yml.dist`, deleting any
+  setting not in the `.dist` file and dropping comments, so it was taken out of `composer.json`.
+  Add a new parameter to each server's `parameters.yml` by hand, as the linked instances' copies
+  already are. See [§5](#5-reconcile-active-config).
 
 **About the platform pin.** `composer.json` declares `config.platform` (`php: 8.2.0`,
 `ext-redis: 6.1`). This makes resolution reproducible and lets `install` succeed on hosts whose actual
