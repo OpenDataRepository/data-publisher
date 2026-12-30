@@ -158,7 +158,7 @@ class DeviceLoginController
     {
         $user = $this->token_storage->getToken()?->getUser();
         if (!$user instanceof User) {
-            $integrated = $this->params->has('odr_wordpress_integrated') && $this->params->get('odr_wordpress_integrated');
+            $integrated = $this->isIntegrated();
             if ($integrated && getenv('WORDPRESS_USER')) {
                 // Logged in to WordPress, but WPAutoLoginSubscriber found no usable ODR account
                 return $this->render(['user' => null, 'code' => '', 'login' => null, 'result' => null,
@@ -247,6 +247,13 @@ class DeviceLoginController
 
     private function render(array $vars): Response
     {
+        // ODR's logo on ODR's own sites, built into the page like its styles (no other files to
+        //  load).  A WordPress-integrated site has a name of its own, so it gets only its host.
+        $vars['logo'] = null;
+        $logo = $this->project_dir . '/web/images/ODR_Logo_Final.png';
+        if (!$this->isIntegrated() && is_file($logo))
+            $vars['logo'] = 'data:image/png;base64,' . base64_encode((string) file_get_contents($logo));
+
         $response = new Response($this->twig->render('@ODROpenRepositoryUser/DeviceLogin/approve.html.twig', $vars));
         $response->headers->set('Cache-Control', 'no-store');
         $response->headers->set('X-Frame-Options', 'DENY');     // no clickjacking the Allow button
@@ -297,6 +304,12 @@ class DeviceLoginController
         return $name === '' ? null : mb_substr($name, 0, 60);
     }
 
+    /** Whether this site runs inside WordPress (the RRUFF sites), with its pages under /odr. */
+    private function isIntegrated(): bool
+    {
+        return $this->params->has('odr_wordpress_integrated') && (bool) $this->params->get('odr_wordpress_integrated');
+    }
+
     /**
      * The person's address for a web page, on the same scheme and host the client called, so the
      * client can check that the link really belongs to the site it is logging in to.  The client
@@ -311,7 +324,6 @@ class DeviceLoginController
         if ($base !== '' && str_starts_with($path, $base))
             $path = substr($path, strlen($base));
 
-        $integrated = $this->params->has('odr_wordpress_integrated') && $this->params->get('odr_wordpress_integrated');
-        return $request->getSchemeAndHttpHost() . ($integrated ? '' : $base) . $path;
+        return $request->getSchemeAndHttpHost() . ($this->isIntegrated() ? '' : $base) . $path;
     }
 }
