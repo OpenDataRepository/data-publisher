@@ -213,6 +213,7 @@ services:
             $upload_service: '@odr.upload_service'
             $user_group_management_service: '@odr.user_group_management_service'
             $uuid_service: '@odr.uuid_service'
+            $search_api_service_no_conflict: '@odr.search_api_service_no_conflict'
         calls:
             - [setContainer, ['@odr.controller_locator']]
         tags: ['controller.service_arguments']
@@ -1121,6 +1122,7 @@ services:
             $cache_service: "@odr.cache_service"
             $ec_service: "@odr.entity_creation_service"
             $logger: "@logger"
+            $pm_service: "@odr.permissions_management_service"
 
     odr.uuid_service:
         public: true
@@ -1174,3 +1176,11 @@ services:
         arguments: ['@doctrine.orm.entity_manager']
         tags:
             - { name: form.type }
+
+    # RRUFF (ODR inside WordPress): logs in the WordPress user's ODR account inside the "main"
+    # firewall, before access_control (registered under custom_authenticators in security.yml)
+    ODR\AdminBundle\Component\Security\WordPressAuthenticator:
+        arguments:
+            $wordpress_integrated: "%odr_wordpress_integrated%"
+            $token_storage: "@security.token_storage"
+            $user_manager: "@fos_user.user_manager"

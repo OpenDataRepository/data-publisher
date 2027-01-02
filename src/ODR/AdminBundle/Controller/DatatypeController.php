@@ -733,6 +733,7 @@ class DatatypeController extends ODRCustomController
             /** @var ODRUser $user */
             $user = $this->container->get('security.token_storage')->getToken()?->getUser() ?? 'anon.';
             $datatype_permissions = $permissions_service->getDatatypePermissions($user);
+
             // --------------------
 
 
@@ -1143,6 +1144,10 @@ class DatatypeController extends ODRCustomController
 
             // If cloning from master and master has metadata...
             if($template_choice > 0) {
+                // The person has to be able to view the database they're copying
+                $source = $em->getRepository('ODR\AdminBundle\Entity\DataType')->find($template_choice);
+                self::checkCopySource($source, $user);
+
                 // Immediately creates templates and databases.
                 return self::direct_add_datatype($template_choice);
             }
@@ -1253,6 +1258,10 @@ class DatatypeController extends ODRCustomController
                 throw new ODRBadRequestException('Metadata datatypes are not allowed to have their own metadata');
 
 
+            // The template being used has to be one the person can view
+            $source = $em->getRepository('ODR\AdminBundle\Entity\DataType')->find($template_choice);
+            self::checkCopySource($source, $user, true);
+
             return self::direct_add_datatype($template_choice, $datatype_id);
 
         }
@@ -1347,6 +1356,39 @@ class DatatypeController extends ODRCustomController
             else
                 throw new ODRException($e->getMessage(), 500, $source, $e);
         }
+    }
+
+
+    /**
+     * Whether the user may copy the structure of the given database: anyone may copy any database
+     * they can VIEW (public, or private ones they're a member of), template or not.  Throws a 403
+     * when they can't view it, and a 400 when the copy code can't handle it.
+     *
+     * @param DataType|null $source
+     * @param ODRUser $user
+     * @param bool $allow_metadata_datatype True when the source is supposed to be a properties (metadata) datatype
+     * @throws ODRForbiddenException
+     * @throws ODRBadRequestException
+     * @throws ODRNotFoundException
+     */
+    private function checkCopySource($source, $user, $allow_metadata_datatype = false)
+    {
+        if ( is_null($source) || !is_null($source->getDeletedAt()) )
+            throw new ODRNotFoundException('Datatype');
+
+        /** @var PermissionsManagementService $permissions_service */
+        $permissions_service = $this->permissions_management_service;
+        if ( !$permissions_service->canViewDatatype($user, $source) )
+            throw new ODRForbiddenException();
+
+        // The copy code only works from a finished, top-level database, and it has to be the
+        //  database itself, not the metadata datatype that stores its properties
+        if ( $source->getId() !== $source->getGrandparent()->getId() )
+            throw new ODRBadRequestException('Only a top-level database can be copied');
+        if ( $source->getSetupStep() !== DataType::STATE_OPERATIONAL )
+            throw new ODRBadRequestException('This database is not finished being created, so it can not be copied yet');
+        if ( !$allow_metadata_datatype && !is_null($source->getMetadataFor()) )
+            throw new ODRBadRequestException('Copy the database itself, not its properties datatype');
     }
 
 
@@ -1455,6 +1497,8 @@ class DatatypeController extends ODRCustomController
                         $master_datatype = $repo_datatype->find($form['master_type_id']->getData());
                         if ($master_datatype == null)
                             throw new ODRNotFoundException('Master Datatype');
+                        // ...which has to be a database the person can view
+                        self::checkCopySource($master_datatype, $admin);
 
                         $datatype->setMasterDataType($master_datatype);
                     }
@@ -1567,9 +1611,8 @@ class DatatypeController extends ODRCustomController
                         $master_datatype = $datatype->getMasterDataType();
                         $master_metadata = $master_datatype->getMetadataDatatype();
 
-                        $unique_id = $uuid_service->generateDatatypeUniqueId();
-                        $master_metadata->setUniqueId($unique_id);
-                        // Should already have the correct template_group
+                        // NOTE: the new uuid belongs on the CLONE (below), never on $master_metadata...
+                        //  that is the source database's own metadata datatype
 
                         if ($master_metadata != null) {
                             $metadata_datatype = clone $master_metadata;
@@ -1578,6 +1621,9 @@ class DatatypeController extends ODRCustomController
                             $metadata_datatype->setGrandparent($metadata_datatype);
                             $metadata_datatype->setParent($metadata_datatype);
                             $metadata_datatype->setMasterDataType($master_metadata);
+                            // The clone is the metadata datatype for the NEW datatype, not for the
+                            //  source (cloning copies the source's metadata_for, which is unique)
+                            $metadata_datatype->setMetadataFor($datatype);
                             // Clone has wrong state - set to initial
                             $metadata_datatype->setSetupStep(DataType::STATE_INITIAL);
 
@@ -1690,7 +1736,7 @@ class DatatypeController extends ODRCustomController
                             // Ensure the user who created this datatype becomes a member of the new
                             //  datatype's "is_datatype_admin" group
                             if ( !$admin->hasRole('ROLE_SUPER_ADMIN') )
-                                $usergroup_management_service->addUserToDefaultGroup($admin, $admin, $datatype, 'admin');
+                                $usergroup_management_service->addUserToDefaultGroup($admin, $admin, $datatype, 'admin', true);    // true: new datatype, so the creator isn't an admin yet
 
                             // This dataype is now fully created
                             $datatype->setSetupStep(DataType::STATE_OPERATIONAL);
@@ -1785,6 +1831,13 @@ class DatatypeController extends ODRCustomController
             /** @var ODRUser $admin */
             $admin = $this->container->get('security.token_storage')->getToken()?->getUser() ?? 'anon.';
 
+            // ROLE_USER is enough to reach this action, so make sure they're actually an admin of
+            //  the datatype before anything gets created
+            /** @var PermissionsManagementService $permissions_service */
+            $permissions_service = $this->permissions_management_service;
+            if ( !$permissions_service->isDatatypeAdmin($admin, $datatype) )
+                throw new ODRForbiddenException();
+
             // Create a new metadata datatype
             $new_metadata_datatype = $entity_create_service->createDatatype($admin, $datatype->getShortName()." Properties", true);    // don't flush immediately...
             $new_metadata_datatype->setTemplateGroup($datatype->getTemplateGroup());
@@ -1810,7 +1863,7 @@ class DatatypeController extends ODRCustomController
             // Ensure the user who created this datatype becomes a member of the new
             //  datatype's "is_datatype_admin" group
             if ( !$admin->hasRole('ROLE_SUPER_ADMIN') )
-                $usergroup_management_service->addUserToDefaultGroup($admin, $admin, $datatype, 'admin');
+                $usergroup_management_service->addUserToDefaultGroup($admin, $admin, $datatype, 'admin');    // NOT a new datatype: the caller has to be an admin of it already
 
 
             // Ensure the datatype/template points to the new metadata datatype

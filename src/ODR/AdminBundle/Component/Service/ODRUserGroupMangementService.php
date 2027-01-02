@@ -19,6 +19,7 @@ use ODR\AdminBundle\Entity\UserGroup;
 use ODR\OpenRepository\UserBundle\Entity\User as ODRUser;
 // Exception
 use ODR\AdminBundle\Exception\ODRBadRequestException;
+use ODR\AdminBundle\Exception\ODRForbiddenException;
 use ODR\AdminBundle\Exception\ODRNotFoundException;
 // Symfony
 use Doctrine\ORM\EntityManager;
@@ -34,8 +35,9 @@ class ODRUserGroupMangementService
      * @param CacheService $cache_service
      * @param EntityCreationService $ec_service
      * @param LoggerInterface $logger
+     * @param PermissionsManagementService|null $pm_service Last, and nullable, so a container compiled before this argument existed still builds the service...in that case the admin checks fail closed
      */
-    public function __construct(private readonly EntityManager $em, private readonly CacheService $cache_service, private readonly EntityCreationService $ec_service, private readonly LoggerInterface $logger)
+    public function __construct(private readonly EntityManager $em, private readonly CacheService $cache_service, private readonly EntityCreationService $ec_service, private readonly LoggerInterface $logger, private readonly ?PermissionsManagementService $pm_service = null)
     {
     }
 
@@ -51,27 +53,33 @@ class ODRUserGroupMangementService
      * @param ODRUser $user The user that is being added to the datatype's default group
      * @param DataType $datatype
      * @param string $default_group_purpose one of "admin", "edit_all", "view_all", "view_only"
+     * @param bool $new_datatype ONLY for the creator of a brand-new datatype, while they're being
+     *                           added to its "admin" group.  Skips the "must be an admin of the
+     *                           datatype" check, since nobody is an admin yet.  Never pass true
+     *                           for an existing datatype.
      */
-    public function addUserToDefaultGroup($admin_user, $user, $datatype, $default_group_purpose)
+    public function addUserToDefaultGroup($admin_user, $user, $datatype, $default_group_purpose, $new_datatype = false)
     {
         $default_groups = ['admin', 'edit_all', 'view_all', 'view_only'];
         if ( !in_array($default_group_purpose, $default_groups) )
             throw new ODRBadRequestException('default group must be one of "admin", "edit_all", "view_all", or "view_only"');
         
         // ----------------------------------------
-        // Typically, users shouldn't be able to change permissions if they're not an admin of the
-        //  relevant datatype...
-//        if ( !$this->pm_service->isDatatypeAdmin($admin_user, $datatype) )
-//            throw new ODRForbiddenException();
+        // Users can only change permissions for a datatype if they're an admin of it (super-admins
+        //  count as admins)...this is always enforced, so no caller can skip it by accident.
+        // The single exception is the creator of a brand-new datatype, who has to be able to add
+        //  themselves to its "admin" group before anybody is an admin...callers say so explicitly
+        //  via $new_datatype.
+        if ( $new_datatype ) {
+            if ( $default_group_purpose !== 'admin' || $user->getId() !== $admin_user->getId() )
+                throw new ODRForbiddenException();
+        }
+        else if ( is_null($this->pm_service) || !$this->pm_service->isDatatypeAdmin($admin_user, $datatype) ) {
+            throw new ODRForbiddenException();
+        }
 
-        // ...and users also shouldn't be able to change their own permissions...
-//        if ( $user->getId() == $admin_user->getId() )
-//            throw new ODRBadRequestException('Unable to change own group membership.');
-
-        // ...but this service needs to be callable in situations where neither of the above should
-        //  be enforced...such as creation of a new datatype, or some API stuff.
-
-        // The caller MUST ENSURE that random users CAN NOT elevate their own permissions.
+        // Users who are admins of a datatype are allowed to change their own permissions for it,
+        //  so there's intentionally no check against changing own group membership.
 
 
         // However, a super-admin should never be a member of a group...
@@ -166,19 +174,13 @@ class ODRUserGroupMangementService
     {
 
         // ----------------------------------------
-        // Typically, users shouldn't be able to change permissions if they're not an admin of the
-        //  relevant datatype...
-//        if ( !$this->pm_service->isDatatypeAdmin($admin_user, $datatype) )
-//            throw new ODRForbiddenException();
+        // Users can only change permissions for a datatype if they're an admin of it (super-admins
+        //  count as admins)...this is always enforced, so no caller can skip it by accident.
+        if ( is_null($this->pm_service) || !$this->pm_service->isDatatypeAdmin($admin_user, $datatype) )
+            throw new ODRForbiddenException();
 
-        // ...and users also shouldn't be able to change their own permissions...
-//        if ( $user->getId() == $admin_user->getId() )
-//            throw new ODRBadRequestException('Unable to change own group membership.');
-
-        // ...but this service needs to be callable in situations where neither of the above should
-        //  be enforced...such as creation of a new datatype, or some API stuff.
-
-        // The caller MUST ENSURE that random users CAN NOT elevate their own permissions.
+        // Users who are admins of a datatype are allowed to change their own permissions for it,
+        //  so there's intentionally no check against changing own group membership.
 
 
         // However, a super-admin should never be a member of a group...

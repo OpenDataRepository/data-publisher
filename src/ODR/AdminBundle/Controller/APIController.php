@@ -87,6 +87,7 @@ use ODR\AdminBundle\Component\Service\TagHelperService;
 use ODR\AdminBundle\Component\Service\UUIDService;
 use ODR\AdminBundle\Component\Utility\ValidUtility;
 use ODR\OpenRepository\SearchBundle\Component\Service\SearchAPIService;
+use ODR\OpenRepository\SearchBundle\Component\Service\SearchAPIServiceNoConflict;
 use ODR\OpenRepository\SearchBundle\Component\Service\SearchKeyService;
 // Symfony
 use Doctrine\ORM\EntityManager;
@@ -132,7 +133,9 @@ class APIController extends ODRCustomController
         private readonly TagHelperService $tag_helper_service,
         private readonly ODRUploadService $upload_service,
         private readonly ODRUserGroupMangementService $user_group_management_service,
-        private readonly UUIDService $uuid_service
+        private readonly UUIDService $uuid_service,
+        // Last and nullable so a container compiled before this argument existed still builds the controller
+        private readonly ?SearchAPIServiceNoConflict $search_api_service_no_conflict = null
     ) {
         parent::__construct($clone_theme_service, $database_info_service, $datarecord_info_service, $datatree_info_service, $entity_meta_modify_service, $render_service, $tab_helper_service, $permissions_management_service, $table_theme_helper_service, $theme_info_service, $search_service, $search_key_service);
     }
@@ -1381,6 +1384,9 @@ class APIController extends ODRCustomController
                 $user = $user_manager->findUserBy(['email' => $user_email]);
                 if (is_null($user))
                     throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+                // Don't act as (or for) an account that has been disabled
+                if (!$user->isEnabled())
+                    throw new ODRForbiddenException();
             }
 
             // Check if template is valid
@@ -1528,6 +1534,9 @@ class APIController extends ODRCustomController
             $user = $user_manager->findUserBy(['email' => $user_email]);
             if (is_null($user))
                 throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+            // Don't act as (or for) an account that has been disabled
+            if (!$user->isEnabled())
+                throw new ODRForbiddenException();
 
         } catch (\Exception $e) {
             $source = 0x88a02ef3;
@@ -1592,6 +1601,9 @@ class APIController extends ODRCustomController
             $user = $user_manager->finduserby(['email' => $user_email]);
             if (is_null($user))
                 throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+            // Don't act as (or for) an account that has been disabled
+            if (!$user->isEnabled())
+                throw new ODRForbiddenException();
 
             // Check if template is valid
             /** @var EntityManager $em */
@@ -1609,6 +1621,27 @@ class APIController extends ODRCustomController
             if ($metadata_for = $master_datatype->getMetadataFor()) {
                 $master_datatype = $metadata_for;
             }
+
+            // Anyone may copy the structure of any database they can VIEW (a master template, a
+            //  public database, or a private one they're a member of).  The logged-in user or the
+            //  account being acted as (a super-admin may set up databases for a new, ordinary
+            //  user) has to be able to see the source.
+            /** @var PermissionsManagementService $pm_service */
+            $pm_service = $this->permissions_management_service;
+            if ( !$pm_service->canViewDatatype($logged_in_user, $master_datatype) && !$pm_service->canViewDatatype($user, $master_datatype) )
+                throw new ODRForbiddenException();
+
+            // ...and the copy code can only handle a finished, top-level database that has a
+            //  properties (metadata) datatype and is not itself a properties datatype
+            if ( !is_null($master_datatype->getDeletedAt())
+                || $master_datatype->getId() !== $master_datatype->getGrandparent()->getId()
+                || $master_datatype->getSetupStep() !== DataType::STATE_OPERATIONAL
+                || !is_null($master_datatype->getMetadataFor())
+            ) {
+                throw new ODRBadRequestException('That database can not be copied');
+            }
+            if ( is_null($master_datatype->getMetadataDatatype()) )
+                throw new ODRBadRequestException('That database can not be copied: it has no properties (metadata) datatype');
 
             // Check here if a database exists in "preload" mode with correct version
             /** @var DataType[] $datatypes */
@@ -1676,33 +1709,11 @@ class APIController extends ODRCustomController
                 $cache_service = $this->cache_service;
                 $cache_service->delete('user_' . $user->getId() . '_permissions');
 
-                // Now get the json record and update it with the correct user_id ant date times
-                $json_metadata_record = $cache_service
-                    ->get('json_record_' . $metadata_record->getUniqueId());
-
-
-                if (!$json_metadata_record) {
-                    // Need to pull record using getExport...
-                    $json_metadata_record = self::getRecordData(
-                        'v3',
-                        $metadata_record->getUniqueId(),
-                        'json',
-                        true,
-                        $user
-                    );
-
-                    if ($json_metadata_record) {
-                        $json_metadata_record = json_decode($json_metadata_record, true);
-                    }
-                } else {
-                    // Check if dataset has public attribute
-                    $json_metadata_record = json_decode($json_metadata_record, true);
-                }
-
-                // parse through and fix metadata
-                $json_metadata_record = self::checkRecord($json_metadata_record, $user, $date_value);
-
-                $cache_service->set('json_record_' . $metadata_record->getUniqueId(), json_encode($json_metadata_record));
+                // The record's cached JSON (shared by everyone, and served by the search API) is stale
+                //  now that the created-by/created dates changed...drop it so it gets rebuilt from the
+                //  database.  It used to be re-rendered for this user and cached, which would have put
+                //  a user-specific rendering into the shared key.
+                $cache_service->delete('json_record_' . $metadata_record->getUniqueId());
 
                 // set the "datatype" to the metadata datatype
                 $datatype = $metadata_datatype;
@@ -2070,12 +2081,15 @@ class APIController extends ODRCustomController
 
                     if (isset( $field['files']) && is_array($field['files']) && count($field['files']) > 0 ) {
                         // Need to verify this only gets run on file/image fields
-                        match ($typeclass) {
+                        $file_field_changed = match ($typeclass) {
                             // Determine whether the user is allowed to make the changes they're
                             //  requesting to this field...
                             'File', 'Image' => self::checkFileImageFieldPermissions($em, $pm_service, $user, $data_record, $data_field, $orig_dataset, $field),
                             default => throw new ODRBadRequestException('Structure for File/Image fields used on '.$typeclass.' Field '.$data_field->getFieldUuid(), $exception_source),
                         };
+                        // ...and if something changes, the record-level edit check below runs too
+                        if ($file_field_changed)
+                            $fields_updated = true;
                     }
                     else if ( isset($field['tags']) && is_array($field['tags']) ) {
                         // Need to verify this only gets run on tag fields
@@ -2152,7 +2166,9 @@ class APIController extends ODRCustomController
 
             // ----------------------------------------
             // Remove deleted [related] records
-            if ($orig_dataset && isset($orig_dataset['records'])) {
+            // ...but only when the submitted record has a list of descendants at all.  A record
+            //  posted without one leaves its child/linked records alone.
+            if ($orig_dataset && isset($orig_dataset['records']) && isset($dataset['records']) && is_array($dataset['records'])) {
                 // Check if old record exists and delete if necessary...
                 foreach ($orig_dataset['records'] as $i => $o_record) {
 
@@ -2442,8 +2458,8 @@ class APIController extends ODRCustomController
 
 
                 // ----------------------------------------
-                // Verify whether something is actually getting changed...self::checkUpdatePermissions()
-                //  will check the "canEditDatafield" permissions later if needed
+                // Verify whether something is actually getting changed, and if so, that the user may
+                //  change this field (nothing later checked this for files and images)
                 if ( ( !is_null($new_created_date) && $file_obj->getCreated()->format('Y-m-d H:i:s') !== $new_created_date->format('Y-m-d H:i:s') )
                     || ( !is_null($new_public_date) && $file_obj->getPublicDate()->format('Y-m-d H:i:s') !== $new_public_date->format('Y-m-d H:i:s') )
                     || ( !is_null($new_quality) && $file_obj->getQuality() !== $new_quality )
@@ -2451,6 +2467,8 @@ class APIController extends ODRCustomController
                 ) {
                     // Something got changed for this file
                     $changed = true;
+                    if ( !$pm_service->canEditDatafield($user, $datafield, $datarecord) )
+                        throw new ODRForbiddenException('Not allowed to make changes to the Field '.$datafield->getFieldUuid(), $exception_source);
                 }
             }
         }
@@ -3327,7 +3345,9 @@ class APIController extends ODRCustomController
             $link_status_changed_records = [];
 
             // Remove deleted [related] records
-            if ($orig_dataset && isset($orig_dataset['records'])) {
+            // ...but only when the submitted record has a list of descendants at all.  A record
+            //  posted without one leaves its child/linked records alone.
+            if ($orig_dataset && isset($orig_dataset['records']) && isset($dataset['records']) && is_array($dataset['records'])) {
                 // Check if old record exists and delete if necessary...
                 foreach ($orig_dataset['records'] as $i => $o_record) {
 
@@ -4880,11 +4900,21 @@ class APIController extends ODRCustomController
                 $user = $user_manager->findUserBy(['email' => $user_email]);
                 if (is_null($user))
                     throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+                // Don't act as (or for) an account that has been disabled
+                if (!$user->isEnabled())
+                    throw new ODRForbiddenException();
             } else {
                 $user_email = $logged_in_user->getEmail();
                 $user = $logged_in_user;
                 $dataset = $dataset_data;
             }
+
+            // The diff below only understands the v3/v4 record format ('fields' and 'records'
+            //  lists).  v5 names those lists after the database and wraps each field...turn a
+            //  posted v5 record into the v3/v4 shape first
+            if ( !is_array($dataset) )
+                throw new ODRBadRequestException('Request body must be a record');
+            $dataset = self::normalizeV5Record($dataset);
 
             // Record UUID
             if ( !isset($dataset['record_uuid']) )
@@ -4911,23 +4941,19 @@ class APIController extends ODRCustomController
 
 
             // ----------------------------------------
-            // Attempt to load the cached version of this record...
-            $record = $cache_service->get('json_record_'.$record_uuid);
-            if (!$record) {
-                $record = self::getRecordData(
-                    $version,
-                    $record_uuid,
-                    $request->getRequestFormat(),
-                    true,
-                    $user
-                );
-
-                if ($record)
-                    $record = json_decode($record, true);
-            }
-            else {
+            // Build the copy to compare against for this user.  The shared 'json_record_<uuid>'
+            //  cache only holds the anonymous view, which lacks the non-public children, links and
+            //  selections this user can see...diffing against it would re-create (or delete) them.
+            //  (always in the v3/v4 format, which is what the diff reads)
+            $record = self::getRecordData(
+                (intval(ltrim($version, 'v')) >= 5) ? 'v3' : $version,
+                $record_uuid,
+                'json',
+                true,
+                $user
+            );
+            if ($record)
                 $record = json_decode($record, true);
-            }
 
             // Check whether the user has permissions to make changes...
             $changed = false;
@@ -4936,8 +4962,31 @@ class APIController extends ODRCustomController
                 $changed = false;
                 $dataset = self::datasetDiff($dataset, $record, $user, true, $changed);
 
-                // Store the new version of the record back in the cache
-                $cache_service->set('json_record_'.$record_uuid, json_encode($dataset));
+                // If something changed, rebuild the shared 'json_record_<uuid>' copy (the public,
+                //  v3 rendering the search API serves) from the database, so searches show the new
+                //  values immediately.  NEVER store anything built from the request here: the key is
+                //  shared by everyone, so anything a user posts would show up for all readers.
+                if ($changed) {
+                    $cache_service->delete('json_record_'.$record_uuid);
+                    try {
+                        if ( is_null($this->search_api_service_no_conflict) )
+                            throw new \Exception('search_api_service_no_conflict is not injected');
+                        $this->search_api_service_no_conflict->getRecordData(
+                            'v3',
+                            $record_uuid,
+                            $this->getParameter('site_baseurl'),
+                            'json',
+                            true,
+                            null,
+                            false
+                        );
+                    }
+                    catch (\Exception $e) {
+                        // ...the next reader will rebuild it if this failed
+                        $this->container->get('logger')->error('Unable to refresh json_record_'.$record_uuid.': '.$e->getMessage());
+                        $cache_service->delete('json_record_'.$record_uuid);
+                    }
+                }
             }
 
             // checkUpdatePermissions() will throw an error if the user doesn't have permissions
@@ -4955,10 +5004,16 @@ class APIController extends ODRCustomController
 //                    throw $e;
             }
 
-            // Respond and redirect to record
+            // Respond with the record
             $response = new Response('Updated', 200);
             $response->headers->set('Content-Type', 'application/json');
-            $response->setContent(json_encode($dataset));
+            if ( intval(ltrim($version, 'v')) >= 5 ) {
+                // v5 callers get the record back in v5 format, rendered from the database for this user
+                $response->setContent( self::getRecordData($version, $record_uuid, 'json', true, $user) );
+            }
+            else {
+                $response->setContent(json_encode($dataset));
+            }
 
             return $response;
         }
@@ -5268,6 +5323,9 @@ class APIController extends ODRCustomController
 
             if ( is_null($user) || $user === 'anon.' )
                 throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+            // Don't act as (or for) an account that has been disabled
+            if (!$user->isEnabled())
+                throw new ODRForbiddenException();
 
             // Build the working list of UUIDs from URL path + body, merged + deduped
             $uuids = array();
@@ -5391,48 +5449,43 @@ class APIController extends ODRCustomController
             /** @var EntityManager $em */
             $em = $this->container->get('doctrine')->getManager();
 
+            // The person logged in, or for a super-admin, the account named in "user_email".  This
+            //  used to act as whatever email the body named, for anyone, so knowing an admin's
+            //  email was enough to delete their database.
             $content = $request->getContent();
-            if (!empty($content)) {
-                $data = json_decode($content, true); // 2nd param to get as array
-                // user
-                /** @var UserManager $user_manager */
-                $user_manager = $this->container->get('fos_user.user_manager');
+            $data = !empty($content) ? json_decode($content, true) : [];
+            if (!is_array($data))
+                throw new ODRBadRequestException('Request body must be JSON');
+            $user = $this->resolveApiActingUser($data['user_email'] ?? null);
+            /** @var DataType $datatype */
+            $datatype = $em->getRepository('ODR\AdminBundle\Entity\DataType')->findOneBy(
+                [
+                    'unique_id' => $dataset_uuid
+                ]
+            );
+            if (is_null($datatype))
+                throw new ODRNotFoundException('Datatype');
 
-                /** @var ODRUser $user */
-                $user = $user_manager->findUserBy(['email' => $data['user_email']]);
-                if (is_null($user))
-                    throw new ODRNotFoundException('unrecognized email: "' . $data['user_email'] . '"');
-
-                /** @var DataType $datatype */
-                $datatype = $em->getRepository('ODR\AdminBundle\Entity\DataType')->findOneBy(
-                    [
-                        'unique_id' => $dataset_uuid
-                    ]
-                );
-
-                // When calling with a metadata datatype, automatically delete the
-                // actual dataset data and the related metadata
-                if ($data_datatype = $datatype->getMetadataFor()) {
-                    $datatype = $data_datatype;
-                }
-
-                /** @var PermissionsManagementService $pm_service */
-                $pm_service = $this->permissions_management_service;
-                // Ensure user has permissions to be doing this
-                if (!$pm_service->isDatatypeAdmin($user, $datatype))
-                    throw new ODRForbiddenException();
-                // --------------------
-
-                /** @var EntityDeletionService $ed_service */
-                $ed_service = $this->entity_deletion_service;
-                $ed_service->deleteDatatype($datatype, $user);
-
-                // Delete datatype
-                $response = new Response('Deleted', 200);
-                return $response;
-            } else {
-                throw new ODRBadRequestException('User must be identified for permissions check.');
+            // When calling with a metadata datatype, automatically delete the
+            // actual dataset data and the related metadata
+            if ($data_datatype = $datatype->getMetadataFor()) {
+                $datatype = $data_datatype;
             }
+
+            /** @var PermissionsManagementService $pm_service */
+            $pm_service = $this->permissions_management_service;
+            // Ensure user has permissions to be doing this
+            if (!$pm_service->isDatatypeAdmin($user, $datatype))
+                throw new ODRForbiddenException();
+            // --------------------
+
+            /** @var EntityDeletionService $ed_service */
+            $ed_service = $this->entity_deletion_service;
+            $ed_service->deleteDatatype($datatype, $user);
+
+            // Delete datatype
+            $response = new Response('Deleted', 200);
+            return $response;
         } catch (\Exception $e) {
             $source = 0x1923491;
             if ($e instanceof ODRException)
@@ -5542,6 +5595,9 @@ class APIController extends ODRCustomController
             $user = $user_manager->findUserBy(['email' => $user_email]);
             if (is_null($user))
                 throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+            // Don't act as (or for) an account that has been disabled
+            if (!$user->isEnabled())
+                throw new ODRForbiddenException();
 
 
             // ----------------------------------------
@@ -5674,6 +5730,132 @@ class APIController extends ODRCustomController
 
 
     /**
+     * Turns a posted record in the v5 format into the v3/v4 shape that checkUpdatePermissions()
+     * and datasetDiff() read, recursively for child and linked records.
+     *
+     * The v5 export differs from v3/v4 in these ways:
+     *  - the field list is called "fields_<template uuid>" (or "fields_<database uuid>" without a
+     *    template) instead of "fields"
+     *  - each entry of that list is wrapped as {"field_<template field uuid or field uuid>": {...}}
+     *    instead of being the field's object directly
+     *  - the descendant list is "records_<template uuid>" (or "records_<database uuid>") instead
+     *    of "records"
+     *  - an empty date renders as "1900-01-01" instead of ""
+     * Everything else (file/image, radio, tag and boolean structures, record and file metadata)
+     * is the same in both formats.
+     *
+     * A record without a field list or a descendant list in either spelling is returned without
+     * one, which makes the callers leave its fields (or its child/linked records) alone.
+     *
+     * @param array $record
+     * @return array
+     */
+    private function normalizeV5Record($record)
+    {
+        if ( !is_array($record) )
+            return $record;
+
+        /** @var \Doctrine\ORM\EntityManager $em */
+        $em = $this->container->get('doctrine')->getManager();
+
+        // ----------------------------------------
+        // The field list...every "fields_*" list is merged into "fields", not just the first
+        $fields = null;
+        if ( isset($record['fields']) && is_array($record['fields']) )
+            $fields = $record['fields'];
+        foreach ($record as $key => $value) {
+            if ( is_string($key) && str_starts_with($key, 'fields_') && is_array($value) ) {
+                if ( is_null($fields) )
+                    $fields = [];
+                foreach ($value as $entry) {
+                    // Unwrap {"field_<uuid>": {...}}
+                    if ( is_array($entry) && !isset($entry['field_uuid']) && !isset($entry['template_field_uuid']) && count($entry) === 1 ) {
+                        $inner = reset($entry);
+                        if ( is_array($inner) && str_starts_with((string) key($entry), 'field_') )
+                            $entry = $inner;
+                    }
+                    $fields[] = $entry;
+                }
+            }
+        }
+        foreach (array_keys($record) as $key) {
+            if ( is_string($key) && str_starts_with($key, 'fields_') )
+                unset($record[$key]);
+        }
+        if ( !is_null($fields) )
+            $record['fields'] = $fields;
+
+        // v5 renders an empty date as "1900-01-01"...turn that back into the empty value, but ONLY
+        //  when the date really is empty (no value, or 9999-12-31) for this field in this record.
+        //  A stored 1900-01-01 has to survive a round trip.
+        if ( isset($record['fields']) && is_array($record['fields']) ) {
+            $dr = null;
+            $data_type = null;
+            if ( isset($record['record_uuid']) && $record['record_uuid'] !== '' ) {
+                $dr = $em->getRepository('ODR\AdminBundle\Entity\DataRecord')->findOneBy(['unique_id' => $record['record_uuid']]);
+                if ($dr)
+                    $data_type = $dr->getDataType();
+            }
+            else if ( isset($record['database_uuid']) && $record['database_uuid'] !== '' ) {
+                $data_type = $em->getRepository('ODR\AdminBundle\Entity\DataType')->findOneBy(['unique_id' => $record['database_uuid']]);
+            }
+
+            if ($data_type) {
+                foreach ($record['fields'] as $i => $field) {
+                    if ( !is_array($field) || !isset($field['value']) || $field['value'] !== '1900-01-01' )
+                        continue;
+
+                    $df = null;
+                    if ( isset($field['template_field_uuid']) && is_string($field['template_field_uuid']) && $field['template_field_uuid'] !== '' )
+                        $df = $em->getRepository('ODR\AdminBundle\Entity\DataFields')->findOneBy(['templateFieldUuid' => $field['template_field_uuid'], 'dataType' => $data_type->getId()]);
+                    if ( is_null($df) && isset($field['field_uuid']) && is_string($field['field_uuid']) )
+                        $df = $em->getRepository('ODR\AdminBundle\Entity\DataFields')->findOneBy(['fieldUuid' => $field['field_uuid'], 'dataType' => $data_type->getId()]);
+
+                    if ( !$df || $df->getFieldType()->getTypeClass() !== 'DatetimeValue' )
+                        continue;
+
+                    $stored = null;
+                    if ($dr) {
+                        $dtv = $em->getRepository('ODR\AdminBundle\Entity\DatetimeValue')->findOneBy(['dataRecord' => $dr->getId(), 'dataField' => $df->getId()]);
+                        if ($dtv && $dtv->getValue() instanceof \DateTime)
+                            $stored = $dtv->getValue()->format('Y-m-d');
+                    }
+
+                    // Empty in the database (nothing stored, or the 9999-12-31 "empty" marker)?
+                    if ( is_null($stored) || $stored === '9999-12-31' )
+                        $record['fields'][$i]['value'] = '';
+                }
+            }
+        }
+
+        // ----------------------------------------
+        // The descendant list...every "records_*" list is merged into "records"
+        $records = null;
+        if ( isset($record['records']) && is_array($record['records']) )
+            $records = $record['records'];
+        foreach ($record as $key => $value) {
+            if ( is_string($key) && str_starts_with($key, 'records_') && is_array($value) ) {
+                if ( is_null($records) )
+                    $records = [];
+                foreach ($value as $child)
+                    $records[] = $child;
+            }
+        }
+        foreach (array_keys($record) as $key) {
+            if ( is_string($key) && str_starts_with($key, 'records_') )
+                unset($record[$key]);
+        }
+        if ( !is_null($records) ) {
+            foreach ($records as $i => $child)
+                $records[$i] = self::normalizeV5Record($child);
+            $record['records'] = $records;
+        }
+
+        return $record;
+    }
+
+
+    /**
      * Changes the public date of a record
      *
      * @param string $version
@@ -5722,6 +5904,9 @@ class APIController extends ODRCustomController
                 $user = $user_manager->findUserBy(['email' => $user_email]);
                 if (is_null($user))
                     throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+                // Don't act as (or for) an account that has been disabled
+                if (!$user->isEnabled())
+                    throw new ODRForbiddenException();
             } else {
                 $user_email = $logged_in_user->getEmail();
                 $user = $logged_in_user;
@@ -5757,6 +5942,16 @@ class APIController extends ODRCustomController
             }
             if ($data_record === null)
                 throw new ODRNotFoundException('Record');
+
+            // Prevents any logged-in account from changing the public date of someone else's
+            //  record: the user needs the public-status permission, and the record must belong
+            //  to the dataset named in the request
+            /** @var PermissionsManagementService $pm_service */
+            $pm_service = $this->permissions_management_service;
+            if ($data_record->getDataType()->getGrandparent()->getId() !== $data_type->getGrandparent()->getId())
+                throw new ODRBadRequestException('Record does not belong to the dataset');
+            if ( !$pm_service->canChangePublicStatus($user, $data_record) )
+                throw new ODRForbiddenException();
 
             // TODO Convert this to add new meta record and delete old
             // Ensure record is public
@@ -5871,6 +6066,9 @@ class APIController extends ODRCustomController
                 $user = $user_manager->findUserBy(['email' => $user_email]);
                 if (is_null($user))
                     throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+                // Don't act as (or for) an account that has been disabled
+                if (!$user->isEnabled())
+                    throw new ODRForbiddenException();
             } else {
                 $user_email = $logged_in_user->getEmail();
                 $user = $logged_in_user;
@@ -5916,6 +6114,18 @@ class APIController extends ODRCustomController
             if ($data_record == null)
                 throw new ODRNotFoundException('Datarecord');
 
+            // Prevents any logged-in account from changing the public date of someone else's
+            //  database: needs admin rights on the datatype (same as the web's datatypepublicAction),
+            //  and on the metadata-for datatype when there is one
+            /** @var PermissionsManagementService $pm_service */
+            $pm_service = $this->permissions_management_service;
+            if ( !$pm_service->isDatatypeAdmin($user, $data_type) )
+                throw new ODRForbiddenException();
+            if ( !is_null($data_type->getMetadataFor()) && !$pm_service->isDatatypeAdmin($user, $data_type->getMetadataFor()) )
+                throw new ODRForbiddenException();
+            // ...and a record named in the request has to be in that datatype
+            if ( $data_record->getDataType()->getId() !== $data_type->getId() )
+                throw new ODRBadRequestException('Record does not belong to the dataset');
 
             // Ensure Datatype is public
             /** @var DataTypeMeta $data_type_meta */
@@ -5943,7 +6153,7 @@ class APIController extends ODRCustomController
             foreach ($json_record_data['records'] as $json_record) {
                 // Make record public
                 // Check for children
-                self::makeDatarecordPublic($json_record, $public_date, $user);
+                self::makeDatarecordPublic($json_record, $public_date, $user, $data_record->getGrandparent()->getId());
             }
 
             $em->persist($data_record_meta);
@@ -5985,7 +6195,7 @@ class APIController extends ODRCustomController
                 foreach ($json_record_data['records'] as $json_record) {
                     // Make record public
                     // Check for children
-                    self::makeDatarecordPublic($json_record, $public_date, $user);
+                    self::makeDatarecordPublic($json_record, $public_date, $user, $actual_data_record->getGrandparent()->getId());
                 }
 
                 $em->persist($actual_data_record_meta);
@@ -6087,12 +6297,10 @@ class APIController extends ODRCustomController
      * @param \DateTime $public_date
      * @param ODRUser $user
      */
-    private function makeDatarecordPublic($record_data, $public_date, $user)
+    private function makeDatarecordPublic($record_data, $public_date, $user, $grandparent_id)
     {
         /** @var EntityManager $em */
         $em = $this->container->get('doctrine')->getManager();
-
-        // Probably should check if user owns record here?
 
         /** @var DataRecord $data_record */
         $data_record = $em->getRepository('ODR\AdminBundle\Entity\DataRecord')->findOneBy(
@@ -6101,14 +6309,18 @@ class APIController extends ODRCustomController
             ]
         );
 
-        if ($data_record) {
-            // Set public using utility
-            $data_record->setPublicDate($user, $public_date, $em);
-        }
+        // Only the published record's own child records get changed.  The export also renders
+        //  linked records from other databases, and the caller has no rights over those...so skip
+        //  them (and anything below them)
+        if ( !$data_record || $data_record->getGrandparent()->getId() !== $grandparent_id )
+            return;
+
+        // Set public using utility
+        $data_record->setPublicDate($user, $public_date, $em);
 
         if (isset($record_data['records'])) {
             foreach ($record_data['records'] as $record) {
-                self::makeDatarecordPublic($record, $public_date, $user);
+                self::makeDatarecordPublic($record, $public_date, $user, $grandparent_id);
             }
         }
 
@@ -6262,6 +6474,9 @@ class APIController extends ODRCustomController
                 $user = $user_manager->findUserBy(['email' => $user_email]);
                 if ($user == null)
                     throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+                // Don't act as (or for) an account that has been disabled
+                if (!$user->isEnabled())
+                    throw new ODRForbiddenException();
             }
 
             $user = $logged_in_user;
@@ -6300,7 +6515,13 @@ class APIController extends ODRCustomController
              */
             $using_local_files = false;
             $file_array = [];
-            if (isset($data['local_files']) && count($data['local_files']) > 0) {
+            if (isset($data['local_files']) && (!is_array($data['local_files']) || count($data['local_files']) > 0)) {
+                // local_files reads files out of the server's upload folder, so it's only for
+                //  server-side scripts...prevents ordinary accounts from pulling server files
+                if ( !is_array($data['local_files']) )
+                    throw new ODRBadRequestException('local_files must be a list');
+                if ( !$logged_in_user->hasRole('ROLE_SUPER_ADMIN') )
+                    throw new ODRForbiddenException();
                 $using_local_files = true;
                 $file_array = $data['local_files'];
             }
@@ -6335,8 +6556,14 @@ class APIController extends ODRCustomController
                 if ($using_local_files) {
                     // If the file is "local" then the POST request will have both its current name
                     //  on the disk, and its desired name after the upload
-                    $local_filename = $file['local_file_name'];
-                    $original_filename = $file['original_file_name'];
+                    // Strip any directories from both names so neither can point outside of
+                    //  the intended folders
+                    $local_filename = basename((string)($file['local_file_name'] ?? ''));
+                    $original_filename = basename((string)($file['original_file_name'] ?? ''));
+                    foreach (array($local_filename, $original_filename) as $n) {
+                        if ($n === '' || $n === '.' || $n === '..')
+                            throw new ODRBadRequestException('Invalid file name');
+                    }
 
                     // Additionally, it won't be in the "usual" place
                     $current_folder = $this->getParameter('uploaded_files_path');
@@ -6345,7 +6572,10 @@ class APIController extends ODRCustomController
                     // Otherwise, the file will have been "uploaded" as part of the POST request
                     /** @var \Symfony\Component\HttpFoundation\File\File $file */
                     $local_filename = $file->getFileName();
-                    $original_filename = $file->getClientOriginalName();
+                    // basename() so a hostile client file name can't escape the destination folder
+                    $original_filename = basename($file->getClientOriginalName());
+                    if ($original_filename === '' || $original_filename === '.' || $original_filename === '..')
+                        throw new ODRBadRequestException('Invalid file name');
 
                     // ...the "usual" place is same $destination given to FlowController::saveFile()
                     $current_folder = $this->getParameter('odr_tmp_directory') . '/user_' . $user->getId() . '/chunks/completed';
@@ -6553,14 +6783,8 @@ class APIController extends ODRCustomController
             throw new ODRForbiddenException();
 
 
-        // TODO - system needs to delete these keys when record is updated elsewhere
-        /** @var CacheService $cache_service */
-        $cache_service = $this->cache_service;
-        $data = $cache_service
-            ->get('json_record_' . $datarecord_uuid);
-
+        // NOTE: never served from the shared 'json_record_<uuid>' cache (see below)
         $data = false;
-        // $flush = true;
         if (!$data || $flush) {
 
             // Render the requested datarecord
@@ -6575,14 +6799,9 @@ class APIController extends ODRCustomController
             );
 
 
-            // Cache this data for faster retrieval
-            // TODO work out how to expire this data...
-            /** @var CacheService $cache_service */
-            $cache_service = $this->cache_service;
-            $cache_service->set(
-                'json_record_' . $datarecord_uuid,
-                $data
-            );
+            // NOTE: intentionally not cached.  This is rendered for $user, but 'json_record_<uuid>'
+            //  is shared by everyone (the search API serves it), so caching a logged-in user's
+            //  rendering would leak any non-public data they can see.
         }
 
         return $data;
@@ -6610,6 +6829,9 @@ class APIController extends ODRCustomController
             $override = $user_manager->findUserBy(array('email' => $override_email));
             if (is_null($override))
                 throw new ODRNotFoundException('unrecognized email: "' . $override_email . '"');
+            // Don't let a super-admin act as an account that has been disabled
+            if (!$override->isEnabled())
+                throw new ODRForbiddenException();
             return $override;
         }
         return $user;
@@ -6830,6 +7052,32 @@ class APIController extends ODRCustomController
             $ec_service = $this->entity_creation_service;
             /** @var EntityMetaModifyService $emm_service */
             $emm_service = $this->entity_meta_modify_service;
+
+            // The storage entities need real PHP types, not the raw JSON value...a raw string would
+            //  fail at flush for a date field, and "false" would be stored as true for a Boolean
+            if ($typeclass === 'DatetimeValue') {
+                // Same as EditController::updateAction(): empty values are stored as 9999-12-31
+                if (is_null($value) || $value === '' || $value === '0000-00-00' || $value === '0000-00-00 00:00:00') {
+                    $value = new \DateTime('9999-12-31 00:00:00');
+                }
+                else {
+                    if (!is_string($value)
+                        || (!ValidUtility::isValidDatetime($value, 'Y-m-d')
+                            && !ValidUtility::isValidDatetime($value, 'Y-m-d H:i:s'))
+                    ) {
+                        throw new ODRBadRequestException('"value" must be a date formatted as YYYY-MM-DD');
+                    }
+                    $value = new \DateTime($value);
+                }
+            }
+            else if ($typeclass === 'Boolean') {
+                if ($value === true || $value === 1 || $value === '1' || $value === 'true')
+                    $value = true;
+                else if ($value === false || $value === 0 || $value === '0' || $value === 'false' || $value === '' || is_null($value))
+                    $value = false;
+                else
+                    throw new ODRBadRequestException('"value" must be true or false for a Boolean field');
+            }
 
             // Ensure drf + storage entity exist, then update the value.
             $ec_service->createDatarecordField($user, $datarecord, $datafield);
@@ -7691,6 +7939,9 @@ class APIController extends ODRCustomController
             $user = $user_manager->findUserBy(['email' => $user_email]);
             if (is_null($user))
                 throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+            // Don't act as (or for) an account that has been disabled
+            if (!$user->isEnabled())
+                throw new ODRForbiddenException();
 
             /** @var \Doctrine\ORM\EntityManager $em */
             $em = $this->container->get('doctrine')->getManager();
@@ -8166,6 +8417,9 @@ class APIController extends ODRCustomController
                 $user = $user_manager->findUserBy(['email' => $user_email]);
                 if (is_null($user))
                     throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+                // Don't act as (or for) an account that has been disabled
+                if (!$user->isEnabled())
+                    throw new ODRForbiddenException();
             }
 
             // Check if template is valid
@@ -8300,6 +8554,9 @@ class APIController extends ODRCustomController
                 $user = $user_manager->findUserBy(['email' => $user_email]);
                 if (is_null($user))
                     throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+                // Don't act as (or for) an account that has been disabled
+                if (!$user->isEnabled())
+                    throw new ODRForbiddenException();
             }
 
             // Check if template is valid
@@ -8369,6 +8626,9 @@ class APIController extends ODRCustomController
                 $user = $user_manager->findUserBy(['email' => $user_email]);
                 if (is_null($user))
                     throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+                // Don't act as (or for) an account that has been disabled
+                if (!$user->isEnabled())
+                    throw new ODRForbiddenException();
             }
 
             // Check if template is valid
@@ -8453,6 +8713,9 @@ class APIController extends ODRCustomController
                 $user = $user_manager->findUserBy(['email' => $user_email]);
                 if (is_null($user))
                     throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+                // Don't act as (or for) an account that has been disabled
+                if (!$user->isEnabled())
+                    throw new ODRForbiddenException();
             }
 
             // Check if template is valid
@@ -8542,6 +8805,9 @@ class APIController extends ODRCustomController
                 $user = $user_manager->findUserBy(['email' => $user_email]);
                 if (is_null($user))
                     throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+                // Don't act as (or for) an account that has been disabled
+                if (!$user->isEnabled())
+                    throw new ODRForbiddenException();
             }
 
             // Check if template is valid
@@ -8611,6 +8877,9 @@ class APIController extends ODRCustomController
                 $user = $user_manager->findUserBy(['email' => $user_email]);
                 if (is_null($user))
                     throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+                // Don't act as (or for) an account that has been disabled
+                if (!$user->isEnabled())
+                    throw new ODRForbiddenException();
             }
 
             // Check if template is valid
@@ -8665,6 +8934,9 @@ class APIController extends ODRCustomController
                 $user = $user_manager->findUserBy(['email' => $user_email]);
                 if (is_null($user))
                     throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+                // Don't act as (or for) an account that has been disabled
+                if (!$user->isEnabled())
+                    throw new ODRForbiddenException();
             }
 
             // Check if template is valid
@@ -8744,6 +9016,9 @@ class APIController extends ODRCustomController
                 $user = $user_manager->findUserBy(['email' => $user_email]);
                 if (is_null($user))
                     throw new ODRNotFoundException('unrecognized email: "' . $user_email . '"');
+                // Don't act as (or for) an account that has been disabled
+                if (!$user->isEnabled())
+                    throw new ODRForbiddenException();
             }
 
             // Check if template is valid
@@ -8843,9 +9118,9 @@ class APIController extends ODRCustomController
 
             /** @var \FOS\UserBundle\Doctrine\UserManager $user_manager */
             $user_manager = $this->container->get('fos_user.user_manager');
-            $user = $user_manager->findUserBy(array('email' => $data['user_email']));
-            if (is_null($user))
-                throw new ODRNotFoundException('unrecognized email: "' . $data['user_email'] . '"');
+            // The person logged in, or for a super-admin the account named in the body (this
+            //  used to act as any account named in the body, for anyone)
+            $user = $this->resolveApiActingUser($data['user_email']);
 
             /** @var DataType $datatype */
             $datatype = $em->getRepository('ODR\AdminBundle\Entity\DataType')->findOneBy(

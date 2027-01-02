@@ -165,12 +165,22 @@ class WPAutoLoginSubscriber implements EventSubscriberInterface
                     if($user && $user->isEnabled()) {
                         // var_dump($user, true);exit();
                         $event->getRequest()->attributes->set('integrated_user', $user);
-                        // SF6/7 dropped the $credentials arg: UsernamePasswordToken is now
-                        // ($user, string $firewallName, array $roles). 'main' is the firewall.
-                        $token = new UsernamePasswordToken($user, 'main', $user->getRoles());
-                        // SF7: security.token_storage is private -> can't be pulled via
-                        // container->get(); use the injected TokenStorageInterface instead.
-                        $this->token_storage->setToken($token);
+
+                        // WordPressAuthenticator (in the main firewall) has normally logged this
+                        //  user in already, before access_control.  This is only the fallback for
+                        //  what it can't know yet: an email address changed just above.  Don't
+                        //  replace a token that is already this user.
+                        $current = $this->token_storage->getToken()?->getUser();
+                        if(!($current instanceof ODRUser && strcasecmp((string) $current->getEmail(), (string) $user->getEmail()) === 0)) {
+                            // SF6/7 dropped the $credentials arg: UsernamePasswordToken is now
+                            // ($user, string $firewallName, array $roles). 'main' is the firewall.
+                            $token = new UsernamePasswordToken($user, 'main', $user->getRoles());
+                            // Marked like WordPressAuthenticator's tokens: it ends with the WordPress login
+                            $token->setAttribute(\ODR\AdminBundle\Component\Security\WordPressAuthenticator::TOKEN_ATTRIBUTE, true);
+                            // SF7: security.token_storage is private -> can't be pulled via
+                            // container->get(); use the injected TokenStorageInterface instead.
+                            $this->token_storage->setToken($token);
+                        }
                     }
                 }
                 else {

@@ -1063,6 +1063,11 @@ class CloneMasterDatatypeService
         foreach ($master_groups as $master_group) {
             $new_group = clone $master_group;
             $new_group->setDataType($datatype);
+            // The clone still points at the master's members...when the master is a database
+            //  instead of a template (copying someone's database), that kept the person making
+            //  the copy from being added to the admin group below
+            $members = new \ReflectionProperty(Group::class, 'userGroups');
+            $members->setValue($new_group, new \Doctrine\Common\Collections\ArrayCollection());
 
             $new_groups[$master_group->getId()] = $new_group;
 
@@ -1091,6 +1096,11 @@ class CloneMasterDatatypeService
                 if ( !$this->user->hasRole('ROLE_SUPER_ADMIN') ) {
                     // Don't need to do this when the creating user is a super-admin, since they'll
                     //  automatically be able to see the new datatype
+                    // A clone keeps the master group's id until it's flushed, and createUserGroup()
+                    //  looks the person up by that id...so for a master that already has members
+                    //  (copying a database instead of a template) it found the MASTER's membership
+                    //  and never added them to the new group.  Flush first so the new group has its own id.
+                    $this->em->flush();
                     $this->ec_service->createUserGroup($this->user, $new_group, $this->user, true);    // These don't need to be flushed/refreshed immediately...
                     $this->logger->debug('-- added user '.$this->user->getId().' to admin group');
 

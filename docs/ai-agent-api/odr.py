@@ -623,7 +623,14 @@ class OdrClient:
                                                             'selected' if selected else 'unselected'))
 
     def update_record(self, record_json):
-        """Send a whole record (as get_record returns it, edited).  Only fields present change."""
+        """Send a whole record (as get_record returns it, edited) to /dataset/record.
+        Read the record fresh just before, change only what the person asked, and send it back.
+        Any child or linked record left out of a records_ list that is present is DELETED
+        (child) or UNLINKED (linked), so keep every records_ list intact unless the person asked
+        to remove something.  A record posted with no records_ list leaves its children alone.
+        Needs the same rights as the website's editor.  Returns the record re-read from the database
+        for this account (v5 format, like get_record); on an older API version (v3/v4) it returns the
+        processed post instead, in that version's format."""
         return self.request('POST', '/dataset/record', json_body=record_json)
 
     def create_record(self, database_uuid):

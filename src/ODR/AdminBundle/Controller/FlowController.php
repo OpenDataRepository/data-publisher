@@ -305,7 +305,11 @@ class FlowController extends ODRCustomController
             // ----------------------------------------
             if ($request->getRealMethod() == 'GET') {
                 // Extract useful info from the GET query
-                $identifier = $request->query->get('flowIdentifier');
+                $identifier = (string) $request->query->get('flowIdentifier');
+                // Prevents path traversal: the identifier becomes part of a chunk file path
+                //  (flow.js only generates [0-9a-zA-Z_-] identifiers)
+                if ( !preg_match('/^[A-Za-z0-9_-]+$/D', $identifier) )
+                    return self::flowAbort('Invalid upload identifier');
                 $index = $request->query->get('flowChunkNumber');
                 $expected_size = intval( $request->query->get('flowTotalSize') );
 
@@ -336,8 +340,13 @@ class FlowController extends ODRCustomController
                 $total_chunks = intval( $post->get('flowTotalChunks') );
                 $expected_size = intval( $post->get('flowTotalSize') );
                 $current_chunk_size = intval( $post->get('flowCurrentChunkSize') );
-                $identifier = $post->get('flowIdentifier');
-                $original_filename = trim( (string) $post->get('flowFilename') );
+                $identifier = (string) $post->get('flowIdentifier');
+                // Prevents path traversal via the chunk path and the final file name
+                if ( !preg_match('/^[A-Za-z0-9_-]+$/D', $identifier) )
+                    return self::flowAbort('Invalid upload identifier');
+                $original_filename = basename( trim( (string) $post->get('flowFilename') ) );
+                if ( $original_filename === '.' || $original_filename === '..' )
+                    $original_filename = '';
 
                 // TODO - unescape the filename if coming from a wordpress install?
 

@@ -191,7 +191,7 @@ class CloneDatatypePreloaderCommand extends ContainerAwareCommand
                                 [$actual_data_record->getId()],
                                 'json',
                                 true,
-                                $odr_user,
+                                'anon.',    // cached under a key shared by all users, so render only the public view
                                 $container->getParameter('site_baseurl'),
                                 0
                             );

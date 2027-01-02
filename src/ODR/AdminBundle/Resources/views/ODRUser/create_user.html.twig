@@ -166,7 +166,10 @@
             data: $("#ODRUserProfileForm").serialize(),
             success: function(data, textStatus, jqXHR) {
                 // Redirect to their permissions page
-                alert('User Created');
+                if (data.d.enabled === false)
+                    alert('User Created.  The account is disabled: an administrator must enable it before this person can log in.');
+                else
+                    alert('User Created');
                 UpdateURL( data.d.url );
 
                 xhr = null;

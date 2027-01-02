@@ -362,7 +362,19 @@ database:
 
    It reads the value back. Tell the person what it reads now.
 
-For other changes, use the Python methods: `set_option`, `update_record`, `create_record` and
+For several changes to one record at once, or to add or remove child and linked records, use the
+Python method `update_record` (see its notes in `odr.py`). It sends the whole record back, so
+follow these rules:
+
+1. Read the record fresh just before (`odr.py record <uuid>`), never from memory or an old copy.
+2. Change only what the person asked. Leave everything else exactly as it was read.
+3. Keep every `records_...` list intact. Any child or linked record missing from a list that is
+   present is deleted (child) or unlinked (linked). Only drop one if the person asked for that.
+4. Tell the person exactly what will change (and what will be deleted or unlinked), and **ASK** for
+   a yes first.
+5. Read the record again afterwards and tell the person what it shows now.
+
+For other changes, use the Python methods: `set_option`, `create_record` and
 `upload_file` (see their notes in `odr.py`). Try them on `--site rruff-dev` first.
 
 ---
@@ -1051,7 +1063,14 @@ class OdrClient:
                                                             'selected' if selected else 'unselected'))
 
     def update_record(self, record_json):
-        """Send a whole record (as get_record returns it, edited).  Only fields present change."""
+        """Send a whole record (as get_record returns it, edited) to /dataset/record.
+        Read the record fresh just before, change only what the person asked, and send it back.
+        Any child or linked record left out of a records_ list that is present is DELETED
+        (child) or UNLINKED (linked), so keep every records_ list intact unless the person asked
+        to remove something.  A record posted with no records_ list leaves its children alone.
+        Needs the same rights as the website's editor.  Returns the record re-read from the database
+        for this account (v5 format, like get_record); on an older API version (v3/v4) it returns the
+        processed post instead, in that version's format."""
         return self.request('POST', '/dataset/record', json_body=record_json)
 
     def create_record(self, database_uuid):

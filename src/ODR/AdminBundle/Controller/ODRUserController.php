@@ -307,17 +307,24 @@ class ODRUserController extends ODRCustomController
 
                     // If no errors...
                     if ($form->isValid()) {
-                        // Enable the user and give default roles
-                        $new_user->setEnabled(true);
+                        // Only a super-admin creates an account that can log in right away...for
+                        //  anybody else the account is created DISABLED, and a super-admin has to
+                        //  enable it (user list -> un-delete), which keeps the human approval step
+                        $enabled = $admin_user->hasRole('ROLE_SUPER_ADMIN');
+                        $new_user->setEnabled($enabled);
                         $new_user->addRole('ROLE_USER');
 
                         // Save changes to the user
                         $user_manager->updateUser($new_user);
                         $em->refresh($new_user);
 
-                        // Generate and return the URL to modify the new user's permissions
-                        $url = $router->generate( 'odr_manage_user_groups', ['user_id' => $new_user->getId()] );
-                        $return['d'] = ['url' => $url];
+                        // Enabled accounts go on to the permissions page.  That page doesn't exist
+                        //  for a disabled account, so the creator goes back to the user list instead
+                        if ($enabled)
+                            $url = $router->generate( 'odr_manage_user_groups', ['user_id' => $new_user->getId()] );
+                        else
+                            $url = $router->generate( 'odr_user_list' );
+                        $return['d'] = ['url' => $url, 'enabled' => $enabled];
                     }
                     else {
                         // Form validation failed
