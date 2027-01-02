@@ -149,8 +149,8 @@ async function app() {
                         The Data:  {
                             base_url: '//beta.rruff.net/odr_rruff',
                             ima_update_rebuild: true,
-                            api_user: 'rruff-prod-api@odr.io',
-                            api_key: 'XUY*bkd.rzd4qta6pcd',
+                            api_user: '<api_user>',
+                            api_key: '<api_key>',
                             rruff_database_uuid: 'ddc5e9ba834ad596cc31aebb1225',
                             recent: '99999999',
                             full_rruff_url: '//beta.rruff.net/odr_rruff/api/v5/search/database/ddc5e9ba834ad596cc31aebb1225/modified/records/1762453083202',

@@ -4,6 +4,11 @@ import path from "path";
 const AUTH_FILE = path.join(__dirname, ".auth", "user.json");
 
 async function globalSetup() {
+  if (!process.env.ODR_TEST_SCREENSHOTS_USERNAME || !process.env.ODR_TEST_SCREENSHOTS_PASSWORD) {
+    throw new Error(
+      "Set ODR_TEST_SCREENSHOTS_USERNAME and ODR_TEST_SCREENSHOTS_PASSWORD (see ~/.config/odr-tests/odr-tests.ini) before running the screenshot tests."
+    );
+  }
   const browser = await chromium.launch();
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await context.newPage();
@@ -11,8 +16,8 @@ async function globalSetup() {
   // Log in once and save the auth state
   await page.goto("http://odr.io/login");
   await page.waitForSelector('input[placeholder="Username"]');
-  await page.fill('input[placeholder="Username"]', "nate@opendatarepository.org");
-  await page.fill('input[placeholder="Password"]', "HeUQ8PK!aVGWd6fh6tiK");
+  await page.fill('input[placeholder="Username"]', process.env.ODR_TEST_SCREENSHOTS_USERNAME!);
+  await page.fill('input[placeholder="Password"]', process.env.ODR_TEST_SCREENSHOTS_PASSWORD!);
   await page.click('button:has-text("Log in")');
   await page.waitForLoadState("networkidle");
 

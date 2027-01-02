@@ -1502,7 +1502,7 @@ class APIController extends ODRCustomController
 
             // Accept JSON or POST?
             // POST Params
-            // user_email:nancy.drew@detectivemysteries.com
+            // user_email:<email>
             // first_name:Nancy
             // last_name:Drew
             // dataset_name:A New Dataset
@@ -1564,7 +1564,7 @@ class APIController extends ODRCustomController
 
             // Accept JSON or POST?
             // POST Params
-            // user_email:nancy.drew@detectivemysteries.com
+            // user_email:<email>
             // first_name:Nancy
             // last_name:Drew
             // dataset_name:A New Dataset
@@ -6699,7 +6699,7 @@ class APIController extends ODRCustomController
             // API Super should be able to administer datatypes derived from certain templates
 
             // $user_manager = $this->container->get('fos_user.user_manager');
-            // $user = $user_manager->findUserBy(array('email' => 'nate@opendatarepository.org'));
+            // $user = $user_manager->findUserBy(array('email' => '<email>'));
 
             $user = $this->container->get('security.token_storage')->getToken()?->getUser() ?? 'anon.';
             if (is_null($user))
@@ -8954,7 +8954,7 @@ class APIController extends ODRCustomController
 
             /*
              {
-                "user_email": "nate@opendatarepository.org",
+                "user_email": "<email>",
                 "job": {
                     "tracked_job_id": 1866,
                     "random_key": "random_key_1866",

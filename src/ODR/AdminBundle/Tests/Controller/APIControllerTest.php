@@ -4,7 +4,9 @@ namespace ODR\AdminBundle\Tests\Controller;
 
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use ODR\AdminBundle\Component\Utility\CurlUtility;
+use PHPUnit\Framework\Attributes\Group;
 
+#[Group('legacy')]
 class APIControllerTest extends WebTestCase
 {
     public static $client = "";
@@ -15,7 +17,11 @@ class APIControllerTest extends WebTestCase
     // public static $base_url = "https://ahed-dev.nasawestprime.com/ahed-api/api/v3";
     // public static $base_url = "http://office-dev/app_dev.php/api/v3";
     // public static $base_url = "http://localhost:8000/app_dev.php/api/v3";
-    public static $base_url = "http://eta.odr.io/api/v3";
+    public static $base_url = "";
+    public static $username = "";
+    public static $password = "";
+    // Email of the existing ODR user the API calls act as (ODR_TEST_LEGACY_API_USER_EMAIL)
+    public static $user_email = "";
 
     public static $template_uuid = "2ea627b";
 
@@ -23,6 +29,27 @@ class APIControllerTest extends WebTestCase
     public static $created_datarecord = [];
 
     public static $template_data = [];
+
+    /**
+     * These tests talk to a live legacy API with a real login, so the login
+     * comes from the environment (see ~/.config/odr-tests/odr-tests.ini).
+     * When anything is missing, the whole class is skipped.
+     */
+    public static function setUpBeforeClass(): void
+    {
+        $base_url = getenv('ODR_TEST_LEGACY_API_BASEURL');
+        $username = getenv('ODR_TEST_LEGACY_API_USERNAME');
+        $password = getenv('ODR_TEST_LEGACY_API_PASSWORD');
+        $user_email = getenv('ODR_TEST_LEGACY_API_USER_EMAIL');
+
+        if ($base_url === false || $base_url === '' || $username === false || $username === '' || $password === false || $password === '' || $user_email === false || $user_email === '')
+            self::markTestSkipped('Legacy API tests need ODR_TEST_LEGACY_API_BASEURL, ODR_TEST_LEGACY_API_USERNAME and ODR_TEST_LEGACY_API_PASSWORD and ODR_TEST_LEGACY_API_USER_EMAIL to be set; skipping.');
+
+        self::$base_url = rtrim($base_url, '/');
+        self::$username = $username;
+        self::$password = $password;
+        self::$user_email = $user_email;
+    }
 
     /**
      *
@@ -35,8 +62,8 @@ class APIControllerTest extends WebTestCase
         // $timer = (getenv("TIMER") == "1" ? true : false);
 
         $post_data = json_encode([
-            'username' => 'nate@opendatarepository.org',
-            'password' => 'n518se'
+            'username' => self::$username,
+            'password' => self::$password
         ]);
 
         $cp = new CurlUtility(
@@ -124,7 +151,7 @@ class APIControllerTest extends WebTestCase
         ($debug ? fwrite(STDERR, 'Content: ' . print_r($headers, true) . "\n") : '');
 
         $post_data = [
-            'user_email' => 'nathan.a.stone@nasa.gov',
+            'user_email' => self::$user_email,
             'first_name' => 'Nathan',
             'last_name' => 'Stone',
         ];
@@ -157,7 +184,7 @@ class APIControllerTest extends WebTestCase
         $headers[] = 'Authorization: Bearer ' . self::$token;
 
         $post_data = [
-            'user_email' => 'nathan.a.stone@nasa.gov',
+            'user_email' => self::$user_email,
             'first_name' => 'Nathan',
             'last_name' => 'Stone',
             'template_uuid' => self::$template_uuid,
@@ -177,7 +204,7 @@ class APIControllerTest extends WebTestCase
         $created_dataset = json_decode((string) $response['response'], true);
         ($debug ? fwrite(STDERR, 'Dataset: ' . print_r($created_dataset, true) . "\n") : '');
         self::$created_dataset = [
-            'user_email' => 'nathan.a.stone@nasa.gov',
+            'user_email' => self::$user_email,
             'dataset' => $created_dataset
         ];
         ($debug ? fwrite(STDERR, 'Dataset UUID AA: ' . self::$created_dataset['dataset']['database_uuid'] . "\n") : '');
@@ -607,7 +634,7 @@ class APIControllerTest extends WebTestCase
                 'dataset_uuid' => self::$created_datarecord['dataset']['records'][0]['database_uuid'],
                 'record_uuid' => self::$created_datarecord['dataset']['records'][0]['record_uuid'],
                 'template_field_uuid' => '3d51d4ca9d3fccd4f182a56c259e',
-                'user_email' => 'nathan.a.stone@nasa.gov',
+                'user_email' => self::$user_email,
                 'file' => $curl_file
             ]);
 
@@ -662,7 +689,7 @@ class APIControllerTest extends WebTestCase
                 'name' => 'My File Name',
                 'dataset_uuid' => self::$created_dataset['dataset']['database_uuid'],
                 'template_field_uuid' => 'c135ef75e9684091f7a1436539b6',
-                'user_email' => 'nathan.a.stone@nasa.gov',
+                'user_email' => self::$user_email,
                 'file' => $curl_file
             ));
 
@@ -693,7 +720,7 @@ class APIControllerTest extends WebTestCase
         $headers[] = 'Authorization: Bearer ' . self::$token;
 
         $post_data = array(
-            'user_email' => 'nathan.a.stone@nasa.gov',
+            'user_email' => self::$user_email,
             'dataset_uuid' => self::$created_dataset['dataset']['database_uuid']
         );
 

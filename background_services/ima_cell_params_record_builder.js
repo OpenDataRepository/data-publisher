@@ -518,7 +518,7 @@ async function app() {
                     await appendFile( record.author_names_filename, authors);
                     /*
                         {
-                           "user_email": "nate@opendatarepository.org",
+                           "user_email": "<email>",
                            "job": {
                                "tracked_job_id": 1866,
                                "random_key": "random_key_1866",

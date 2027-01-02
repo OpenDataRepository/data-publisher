@@ -24,12 +24,12 @@
 <tr>
 	<td>type</td>
 	<td>id=password</td>
-	<td>Testuser1234*</td>
+	<td>ODR_TEST_SELENIUM_PASSWORD_PLACEHOLDER</td>
 </tr>
 <tr>
 	<td>type</td>
 	<td>id=username</td>
-	<td>testuser@opendatarepository.org</td>
+	<td>ODR_TEST_SELENIUM_USERNAME_PLACEHOLDER</td>
 </tr>
 <tr>
 	<td>click</td>

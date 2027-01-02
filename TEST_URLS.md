@@ -24,10 +24,10 @@ php bin/phpunit tests/
 Before running tests, configure these values in `tests/config/test.env`:
 ```env
 BASE_URL=https://odr.io
-ADMIN_USERNAME=nate@opendatarepository.org
-ADMIN_PASSWORD=HeUQ8PK!aVGWd6fh6tiK
-API_USERNAME=nate@opendatarepository.org
-API_PASSWORD=HeUQ8PK!aVGWd6fh6tiK
+ADMIN_USERNAME=<your test login; see ~/.config/odr-tests/odr-tests.ini (private, not committed)>
+ADMIN_PASSWORD=<your test password; see ~/.config/odr-tests/odr-tests.ini (private, not committed)>
+API_USERNAME=<your test login; see ~/.config/odr-tests/odr-tests.ini (private, not committed)>
+API_PASSWORD=<your test password; see ~/.config/odr-tests/odr-tests.ini (private, not committed)>
 # Replace with real IDs from your database:
 TEST_DATATYPE_ID=738
 TEST_DATARECORD_ID=640191

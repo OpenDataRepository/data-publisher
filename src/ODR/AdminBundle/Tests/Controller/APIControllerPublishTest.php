@@ -4,8 +4,10 @@ namespace ODR\AdminBundle\Tests\Controller;
 
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use ODR\AdminBundle\Component\Utility\CurlUtility;
+use PHPUnit\Framework\Attributes\Group;
 
-class APIControllerPublshTest extends WebTestCase
+#[Group('legacy')]
+class APIControllerPublishTest extends WebTestCase
 {
     public static $client = "";
 
@@ -15,7 +17,15 @@ class APIControllerPublshTest extends WebTestCase
     // public static $base_url = "https://ahed-dev.nasawestprime.com/ahed-api/api/v3";
     // public static $base_url = "http://office_dev/app_dev.php/api/v3";
     // public static $base_url = "http://localhost:8000/app_dev.php/api/v3";
-    public static $base_url = "http://eta.odr.io/api/v3";
+    public static $base_url = "";
+    public static $username = "";
+    public static $password = "";
+    // Emails of existing ODR users the publish calls act as; they own the datasets
+    // published in: 1 = testPublish1, 2 = testPublish2, 3 = testPublish3-5
+    // (ODR_TEST_LEGACY_PUBLISH_USER_EMAIL_1, _2, _3)
+    public static $user_email_1 = "";
+    public static $user_email_2 = "";
+    public static $user_email_3 = "";
 
     public static $template_uuid = "2ea627b";
 
@@ -23,6 +33,29 @@ class APIControllerPublshTest extends WebTestCase
     public static $created_datarecord = [];
 
     public static $template_data = [];
+
+    /**
+     * These tests talk to a live legacy API with a real login, so the login
+     * comes from the environment (see ~/.config/odr-tests/odr-tests.ini).
+     * When anything is missing, the whole class is skipped.
+     */
+    public static function setUpBeforeClass(): void
+    {
+        $base_url = getenv('ODR_TEST_LEGACY_API_BASEURL');
+        $username = getenv('ODR_TEST_LEGACY_API_USERNAME');
+        $password = getenv('ODR_TEST_LEGACY_API_PASSWORD');
+        $emails = [1 => getenv('ODR_TEST_LEGACY_PUBLISH_USER_EMAIL_1'), 2 => getenv('ODR_TEST_LEGACY_PUBLISH_USER_EMAIL_2'), 3 => getenv('ODR_TEST_LEGACY_PUBLISH_USER_EMAIL_3')];
+
+        if ($base_url === false || $base_url === '' || $username === false || $username === '' || $password === false || $password === '' || in_array(false, $emails, true) || in_array('', $emails, true))
+            self::markTestSkipped('Legacy API tests need ODR_TEST_LEGACY_API_BASEURL, ODR_TEST_LEGACY_API_USERNAME and ODR_TEST_LEGACY_API_PASSWORD and ODR_TEST_LEGACY_PUBLISH_USER_EMAIL_1, _2 and _3 to be set; skipping.');
+
+        self::$base_url = rtrim($base_url, '/');
+        self::$username = $username;
+        self::$password = $password;
+        self::$user_email_1 = $emails[1];
+        self::$user_email_2 = $emails[2];
+        self::$user_email_3 = $emails[3];
+    }
     // public static $public_date = new \DateTime();
     public static $public_date = '2010-01-01 01:02:03';
     // public static $public_date = '2179-01-01 01:01:01';
@@ -39,8 +72,8 @@ class APIControllerPublshTest extends WebTestCase
         // $timer = (getenv("TIMER") == "1" ? true : false);
 
         $post_data = json_encode([
-            'username' => 'nate@opendatarepository.org',
-            'password' => 'n518se'
+            'username' => self::$username,
+            'password' => self::$password
         ]);
 
         $cp = new CurlUtility(
@@ -81,7 +114,7 @@ class APIControllerPublshTest extends WebTestCase
         $headers[] = 'Authorization: Bearer ' . self::$token;
 
         $post_data = [
-            'user_email' => 'kevin.boydstun@nasa.gov',
+            'user_email' => self::$user_email_1,
             'dataset_uuid' => 'cedd8b4dfafc2ae1791e379b1a7f',
             'public_date' => self::$public_date
         ];
@@ -113,7 +146,7 @@ class APIControllerPublshTest extends WebTestCase
         $headers[] = 'Authorization: Bearer ' . self::$token;
 
         $post_data = [
-            'user_email' => 'marybeth.wilhelm@nasa.gov',
+            'user_email' => self::$user_email_2,
             'dataset_uuid' => '72099f5',
             'public_date' => self::$public_date
         ];
@@ -145,7 +178,7 @@ class APIControllerPublshTest extends WebTestCase
         $headers[] = 'Authorization: Bearer ' . self::$token;
 
         $post_data = [
-            'user_email' => 'barbara.lafuentevalverde@nasa.gov',
+            'user_email' => self::$user_email_3,
             'dataset_uuid' => '78afeb8687f2df684c4d96f16593',
             'public_date' => self::$public_date
         ];
@@ -177,7 +210,7 @@ class APIControllerPublshTest extends WebTestCase
         $headers[] = 'Authorization: Bearer ' . self::$token;
 
         $post_data = [
-            'user_email' => 'barbara.lafuentevalverde@nasa.gov',
+            'user_email' => self::$user_email_3,
             'dataset_uuid' => '0fa9713',
             'public_date' => self::$public_date
         ];
@@ -209,7 +242,7 @@ class APIControllerPublshTest extends WebTestCase
         $headers[] = 'Authorization: Bearer ' . self::$token;
 
         $post_data = [
-            'user_email' => 'barbara.lafuentevalverde@nasa.gov',
+            'user_email' => self::$user_email_3,
             'dataset_uuid' => 'a62bba8',
             'public_date' => self::$public_date
         ];

@@ -1,7 +1,14 @@
 import { Page } from "@playwright/test";
 
-const USERNAME = "nate@opendatarepository.org";
-const PASSWORD = "HeUQ8PK!aVGWd6fh6tiK";
+const USERNAME = process.env.ODR_TEST_SCREENSHOTS_USERNAME ?? "";
+const PASSWORD = process.env.ODR_TEST_SCREENSHOTS_PASSWORD ?? "";
+
+if (!USERNAME || !PASSWORD) {
+  throw new Error(
+    "Set ODR_TEST_SCREENSHOTS_USERNAME and ODR_TEST_SCREENSHOTS_PASSWORD " +
+      "(see ~/.config/odr-tests/odr-tests.ini) before running the screenshot tests."
+  );
+}
 
 /**
  * Log in via the login form. Call this when a navigation redirects to /login.

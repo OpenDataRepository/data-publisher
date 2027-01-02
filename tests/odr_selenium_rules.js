@@ -20,8 +20,10 @@ manager.addRollupRule({
     getExpandedCommands: function(args) {
         var commands = [];
 
-        var username = 'testuser@opendatarepository.org';
-        var password = 'Testuser1234*';
+        var username = (typeof process !== 'undefined' && process.env.ODR_TEST_SELENIUM_USERNAME) || '';
+        var password = (typeof process !== 'undefined' && process.env.ODR_TEST_SELENIUM_PASSWORD) || '';
+        if (!username || !password)
+            throw new Error('Set ODR_TEST_SELENIUM_USERNAME and ODR_TEST_SELENIUM_PASSWORD before using these Selenium rules.');
 
         commands.push({
             command: 'open',
