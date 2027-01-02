@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Pre-push hook: tests the commits being pushed (unit + functional, about 3-5 minutes) in a separate worktree, so
+# uncommitted files neither hide nor cause failures.  Enabled by ./tests/setup.sh.  See tests/README.md.
+#
+# Bypasses:
+#   git push --no-verify          skip the hook entirely
+#   ODR_PREPUSH=skip git push     skip, with a banner; logged to ~/.cache/odr-tests/bypass.log
+#   ODR_PREPUSH=unit git push     unit tests only (when the database or Redis is down)
+set -euo pipefail
+top="$(git rev-parse --show-toplevel)"
+exec "$top/tests/run.sh" prepush "$@"
