@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    ODR test suite (PHPUnit 11).  See tests/README.md.
+
+    Run from the repository root; this works in any git worktree (bin/phpunit only exists where composer made it):
+        php vendor/phpunit/phpunit/phpunit                       unit and functional (the default)
+    See tests/README.md for the e2e and legacy suites, which run only when asked for.
+-->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="tests/bootstrap.php"
+         cacheDirectory="var/test/phpunit"
+         defaultTestSuite="unit,functional"
+         colors="true"
+         failOnRisky="true"
+         failOnWarning="true"
+         beStrictAboutOutputDuringTests="true"
+         executionOrder="default">
+
+    <php>
+        <ini name="memory_limit" value="2G"/>
+        <ini name="error_reporting" value="-1"/>
+        <env name="APP_ENV" value="test" force="true"/>
+        <env name="APP_DEBUG" value="1" force="true"/>
+        <server name="KERNEL_CLASS" value="ODR\Tests\Support\TestKernel" force="true"/>
+        <env name="SYMFONY_DEPRECATIONS_HELPER" value="disabled"/>
+    </php>
+
+    <extensions>
+        <bootstrap class="ODR\Tests\Support\PhpUnit\OdrExtension"/>
+    </extensions>
+
+    <testsuites>
+        <!-- The default: a bare run uses "defaultTestSuite" above, so e2e and legacy never run by accident -->
+        <testsuite name="unit">
+            <directory>tests/Unit</directory>
+        </testsuite>
+        <testsuite name="functional">
+            <directory>tests/Functional</directory>
+        </testsuite>
+        <testsuite name="e2e">
+            <directory>tests/E2E</directory>
+        </testsuite>
+        <!-- The pre-PHPUnit-11 tests under src/.  Listed by file (APIControllerTest_alt.php does not end in "Test.php") -->
+        <testsuite name="legacy">
+            <file>src/ODR/AdminBundle/Tests/Controller/APIControllerTest.php</file>
+            <file>src/ODR/AdminBundle/Tests/Controller/APIControllerTest_alt.php</file>
+            <file>src/ODR/AdminBundle/Tests/Controller/APIControllerPublishTest.php</file>
+            <file>src/ODR/AdminBundle/Tests/Controller/SearchAPIService_fieldstatsTest.php</file>
+            <file>src/ODR/AdminBundle/Tests/Component/Service/CSVImportHelperServiceTest.php</file>
+            <file>src/ODR/OpenRepository/SearchBundle/Tests/Component/Service/SearchAPIServiceTest.php</file>
+            <file>src/ODR/OpenRepository/SearchBundle/Tests/Component/Service/SearchAPIService_templateTest.php</file>
+        </testsuite>
+    </testsuites>
+
+    <source>
+        <include>
+            <directory>src</directory>
+        </include>
+        <exclude>
+            <directory>src/ODR/AdminBundle/Tests</directory>
+            <directory>src/ODR/OpenRepository/SearchBundle/Tests</directory>
+        </exclude>
+    </source>
+</phpunit>

@@ -35,7 +35,7 @@
 /bin/*
 !bin/console
 !bin/symfony_requirements
-/vendor/
+/vendor
 
 # Assets and user uploads
 /web/bundles/
@@ -103,3 +103,7 @@ rector.phar
 /var/tmp/
 # backups made by setup_api_refresh_tokens.sh (live config, never commit)
 /app/config/*.bak.*
+
+# PHPUnit test suite: generated config, cache, JWT test keys, temp files (tests/README.md)
+/var/test/
+/tests/config/*.env

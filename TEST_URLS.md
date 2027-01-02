@@ -17,11 +17,12 @@ npx playwright test --update-snapshots
 
 ### PHPUnit API Tests
 ```bash
-php bin/phpunit tests/
+php vendor/phpunit/phpunit/phpunit
+# (a path argument bypasses the default suites, so name files only on purpose)
 ```
 
 ### Setting Test Variables
-Before running tests, configure these values in `tests/config/test.env`:
+Before running tests, put these values in the private settings file `~/.config/odr-tests/odr-tests.ini` (mode 0600, never committed; template `tests/odr-tests.ini.dist`), or in environment variables (`ODR_TEST_<SECTION>_<KEY>`). If you keep a local `tests/config/test.env`, it is git-ignored:
 ```env
 BASE_URL=https://odr.io
 ADMIN_USERNAME=<your test login; see ~/.config/odr-tests/odr-tests.ini (private, not committed)>

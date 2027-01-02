@@ -6,6 +6,7 @@ use ODR\AdminBundle\Component\Service\CacheService;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use ODR\AdminBundle\Component\Utility\CurlUtility;
 
+#[\PHPUnit\Framework\Attributes\Group('legacy')]
 class APIControllerTest_alt extends WebTestCase
 {
     public static $debug = false;
@@ -276,7 +277,7 @@ class APIControllerTest_alt extends WebTestCase
     /**
      * {@inheritDoc}
      */
-    public static function setUpBeforeClass()
+    public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
 
@@ -306,11 +307,10 @@ class APIControllerTest_alt extends WebTestCase
     /**
      * {@inheritDoc}
      */
-    public static function tearDownAfterClass()
+    public static function tearDownAfterClass(): void
     {
-        if ( !self::$force_skip )
-            exec('mysql --login-path=testing '.getenv('API_TESTING_DB').' < phpunit_testing.dmp');
-        exec('redis-cli flushall');
+        // (the restore of phpunit_testing.dmp into $API_TESTING_DB was removed: it ran unescaped shell input)
+        \ODR\Tests\Support\RedisCleaner::flushTestPrefix();   // only the test prefix, never the whole Redis
     }
 
     public function testLogin()

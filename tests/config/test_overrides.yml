@@ -1,0 +1,58 @@
+# Loaded last by ODR\Tests\Support\TestKernel, from var/test/config/ (copied there by TestConfig), next to
+# the rendered config.yml / security.yml / routing.yml / parameters.yml.
+imports:
+    - { resource: config.yml }
+
+framework:
+    test: true
+    router:
+        # the rendered copy of routing.yml.dist (the checkout's own routing.yml is per-server, untracked)
+        resource: "%kernel.project_dir%/var/test/config/routing.yml"
+    session:
+        storage_factory_id: session.storage.factory.mock_file
+        handler_id: ~
+    profiler:
+        enabled: true
+        collect: false
+    cache:
+        # never the dev sites' memcached, and nothing that survives the run
+        pools:
+            doctrine.result_cache_pool:
+                adapter: cache.adapter.array
+            doctrine.system_cache_pool:
+                adapter: cache.adapter.array
+
+web_profiler:
+    toolbar: false
+    intercept_redirects: false
+
+monolog:
+    channels: ['clone_datatype', 'clone_template', 'clone_theme']
+    handlers:
+        main:
+            type: stream
+            path: "%kernel.logs_dir%/%kernel.environment%.log"
+            level: warning
+
+snc_redis:
+    clients:
+        # TestKernel hands this one to StaticRenderService, whose keys are otherwise unprefixed
+        test_prefixed:
+            type: predis
+            alias: test_prefixed
+            dsn: redis://localhost
+            options:
+                prefix: '%memcached_key_prefix%.'
+
+lexik_jwt_authentication:
+    # the suite's own keys, generated once under var/test/jwt; the dev keys are never used
+    secret_key: "%kernel.project_dir%/var/test/jwt/private.pem"
+    public_key: "%kernel.project_dir%/var/test/jwt/public.pem"
+    pass_phrase: "%odrtest_jwt_passphrase%"
+
+services:
+    # never connects to beanstalkd; records the jobs it is given
+    pheanstalk:
+        public: true
+        class: ODR\Tests\Support\FakePheanstalk
+        arguments: []

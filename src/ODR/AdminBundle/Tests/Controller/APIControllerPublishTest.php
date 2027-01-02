@@ -41,13 +41,13 @@ class APIControllerPublishTest extends WebTestCase
      */
     public static function setUpBeforeClass(): void
     {
-        $base_url = getenv('ODR_TEST_LEGACY_API_BASEURL');
-        $username = getenv('ODR_TEST_LEGACY_API_USERNAME');
-        $password = getenv('ODR_TEST_LEGACY_API_PASSWORD');
-        $emails = [1 => getenv('ODR_TEST_LEGACY_PUBLISH_USER_EMAIL_1'), 2 => getenv('ODR_TEST_LEGACY_PUBLISH_USER_EMAIL_2'), 3 => getenv('ODR_TEST_LEGACY_PUBLISH_USER_EMAIL_3')];
+        $base_url = \ODR\Tests\Support\PrivateConfig::get('legacy', 'api_baseurl');
+        $username = \ODR\Tests\Support\PrivateConfig::get('legacy', 'api_username');
+        $password = \ODR\Tests\Support\PrivateConfig::get('legacy', 'api_password');
+        $emails = [1 => \ODR\Tests\Support\PrivateConfig::get('legacy', 'publish_user_email_1'), 2 => \ODR\Tests\Support\PrivateConfig::get('legacy', 'publish_user_email_2'), 3 => \ODR\Tests\Support\PrivateConfig::get('legacy', 'publish_user_email_3')];
 
-        if ($base_url === false || $base_url === '' || $username === false || $username === '' || $password === false || $password === '' || in_array(false, $emails, true) || in_array('', $emails, true))
-            self::markTestSkipped('Legacy API tests need ODR_TEST_LEGACY_API_BASEURL, ODR_TEST_LEGACY_API_USERNAME and ODR_TEST_LEGACY_API_PASSWORD and ODR_TEST_LEGACY_PUBLISH_USER_EMAIL_1, _2 and _3 to be set; skipping.');
+        if (!$base_url || !$username || !$password || in_array(null, $emails, true) || in_array('', $emails, true))
+            self::markTestSkipped('Legacy API tests need ODR_TEST_LEGACY_API_BASEURL, ODR_TEST_LEGACY_API_USERNAME and ODR_TEST_LEGACY_API_PASSWORD and ODR_TEST_LEGACY_PUBLISH_USER_EMAIL_1, _2 and _3 to be set (private settings [legacy] api_baseurl, api_username, api_password, api_user_email / publish_user_email_1..3, or the ODR_TEST_LEGACY_* environment variables); skipping.');
 
         self::$base_url = rtrim($base_url, '/');
         self::$username = $username;

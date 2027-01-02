@@ -24,6 +24,7 @@ use PHPUnit\Framework\Attributes\WithoutErrorHandler;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 
+#[\PHPUnit\Framework\Attributes\Group('legacy')]
 class SearchAPIServiceTest extends WebTestCase
 {
 
@@ -39,7 +40,7 @@ class SearchAPIServiceTest extends WebTestCase
     #[DataProvider('provideSearchParams')]
     public function testPerformSearch($search_params, $expected_grandparent_ids, $search_as_super_admin)
     {
-        exec('redis-cli flushall');
+        \ODR\Tests\Support\RedisCleaner::flushTestPrefix();   // only the test prefix, never the whole Redis
         $client = static::createClient();
         if ( $client->getContainer()->getParameter('database_name') !== $_ENV['PHPUNIT_TESTING_DB'] )
             $this->markTestSkipped('Wrong database');
@@ -68,7 +69,7 @@ class SearchAPIServiceTest extends WebTestCase
     #[DataProvider('provideSearchParamsCompleteDatarecordList')]
     public function testPerformSearchCompleteDatarecordList($search_params, $expected_datarecord_ids, $search_as_super_admin)
     {
-        exec('redis-cli flushall');
+        \ODR\Tests\Support\RedisCleaner::flushTestPrefix();   // only the test prefix, never the whole Redis
         $client = static::createClient();
         if ( $client->getContainer()->getParameter('database_name') !== $_ENV['PHPUNIT_TESTING_DB'] )
             $this->markTestSkipped('Wrong database');
@@ -97,7 +98,7 @@ class SearchAPIServiceTest extends WebTestCase
     #[DataProvider('provideInverseSearchParams')]
     public function testInverseSearch($search_params, $expected_grandparent_ids, $search_as_super_admin)
     {
-        exec('redis-cli flushall');
+        \ODR\Tests\Support\RedisCleaner::flushTestPrefix();   // only the test prefix, never the whole Redis
         $client = static::createClient();
         if ( $client->getContainer()->getParameter('database_name') !== $_ENV['PHPUNIT_TESTING_DB'] )
             $this->markTestSkipped('Wrong database');
@@ -126,7 +127,7 @@ class SearchAPIServiceTest extends WebTestCase
     #[DataProvider('provideIgnoreDescendantsSearchParams')]
     public function testIgnoreDescendants($search_params, $expected_grandparent_ids, $search_as_super_admin)
     {
-        exec('redis-cli flushall');
+        \ODR\Tests\Support\RedisCleaner::flushTestPrefix();   // only the test prefix, never the whole Redis
         $client = static::createClient();
         if ( $client->getContainer()->getParameter('database_name') !== $_ENV['PHPUNIT_TESTING_DB'] )
             $this->markTestSkipped('Wrong database');
@@ -155,7 +156,7 @@ class SearchAPIServiceTest extends WebTestCase
     #[DataProvider('provideORSearchParams')]
     public function testORSearch($search_params, $expected_grandparent_ids, $search_as_super_admin)
     {
-        exec('redis-cli flushall');
+        \ODR\Tests\Support\RedisCleaner::flushTestPrefix();   // only the test prefix, never the whole Redis
         $client = static::createClient();
         if ( $client->getContainer()->getParameter('database_name') !== $_ENV['PHPUNIT_TESTING_DB'] )
             $this->markTestSkipped('Wrong database');
@@ -184,7 +185,7 @@ class SearchAPIServiceTest extends WebTestCase
     #[DataProvider('provideSortSearchParams')]
     public function testSort($search_params, $expected_grandparent_ids, $search_as_super_admin)
     {
-        exec('redis-cli flushall');
+        \ODR\Tests\Support\RedisCleaner::flushTestPrefix();   // only the test prefix, never the whole Redis
         $client = static::createClient();
         if ( $client->getContainer()->getParameter('database_name') !== $_ENV['PHPUNIT_TESTING_DB'] )
             $this->markTestSkipped('Wrong database');
@@ -226,7 +227,7 @@ class SearchAPIServiceTest extends WebTestCase
     #[DataProvider('provideFilterSearchParams')]
     public function testFilter($search_params, $expected_search_params, $search_as_super_admin)
     {
-        exec('redis-cli flushall');
+        \ODR\Tests\Support\RedisCleaner::flushTestPrefix();   // only the test prefix, never the whole Redis
         $client = static::createClient();
         if ( $client->getContainer()->getParameter('database_name') !== $_ENV['PHPUNIT_TESTING_DB'] )
             $this->markTestSkipped('Wrong database');
@@ -247,7 +248,7 @@ class SearchAPIServiceTest extends WebTestCase
     #[DataProvider('provideDefaultSearchParams')]
     public function testDefaultSearchParams($search_params, $default_search_params, $expected_grandparent_ids, $search_as_super_admin)
     {
-        exec('redis-cli flushall');
+        \ODR\Tests\Support\RedisCleaner::flushTestPrefix();   // only the test prefix, never the whole Redis
         $client = static::createClient();
         if ( $client->getContainer()->getParameter('database_name') !== $_ENV['PHPUNIT_TESTING_DB'] )
             $this->markTestSkipped('Wrong database');
@@ -282,7 +283,7 @@ class SearchAPIServiceTest extends WebTestCase
     #[DataProvider('provideSpecificSearchKeys')]
     public function testSpecificSearchKeys($search_key, $expected_grandparent_ids, $search_as_super_admin)
     {
-        exec('redis-cli flushall');
+        \ODR\Tests\Support\RedisCleaner::flushTestPrefix();   // only the test prefix, never the whole Redis
         $client = static::createClient();
         if ( $client->getContainer()->getParameter('database_name') !== $_ENV['PHPUNIT_TESTING_DB'] )
             $this->markTestSkipped('Wrong database');

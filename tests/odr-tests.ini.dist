@@ -1,0 +1,27 @@
+; Private settings for the ODR test suite.  This file is a TEMPLATE with placeholders.
+;
+; Copy it to  ~/.config/odr-tests/odr-tests.ini  (or point ODR_TEST_CONFIG at another path) and chmod 0600.
+; The suite refuses to read the private file if group/others can access it.
+; Any value can also come from the environment:  ODR_TEST_<SECTION>_<KEY>  (e.g. ODR_TEST_DB_PARAMETERS).
+; Never commit the private file.
+
+[db]
+; Absolute path of the parameters.yml holding the database login the tests use.  It is imported by path
+; into the generated test configuration: never copied, never printed.
+parameters = /absolute/path/to/parameters.yml
+; Comma separated.  The suite refuses to run against any other database.
+allowed_databases = your_dev_database_name
+
+[legacy]
+; Only the legacy group (old eta.odr.io API tests) needs a real login.
+; api_baseurl = https://your-test-site.example
+; api_username =
+; api_password =
+; api_user_email =            ; APIControllerTest: the ODR user the calls act as
+; publish_user_email_1 =      ; APIControllerPublishTest: three users
+; publish_user_email_2 =
+; publish_user_email_3 =
+
+[e2e]
+; Read by the e2e suite (later work package).
+; site = https://dev.rruff.net

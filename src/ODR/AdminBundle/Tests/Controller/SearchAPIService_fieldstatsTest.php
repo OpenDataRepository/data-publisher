@@ -19,7 +19,8 @@ use ODR\OpenRepository\SearchBundle\Component\Service\SearchKeyService;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 
-class SearchAPIServiceTest_fieldstatsTest extends WebTestCase
+#[\PHPUnit\Framework\Attributes\Group('legacy')]
+class SearchAPIService_fieldstatsTest extends WebTestCase
 {
     /**
      * @covers \ODR\OpenRepository\SearchBundle\Component\Service\SearchAPIService::performTemplateSearch
@@ -27,7 +28,7 @@ class SearchAPIServiceTest_fieldstatsTest extends WebTestCase
      */
     public function testPerformSearch($search_params, $expected_grandparent_ids, $search_as_super_admin)
     {
-        exec('redis-cli flushall');
+        \ODR\Tests\Support\RedisCleaner::flushTestPrefix();   // only the test prefix, never the whole Redis
         $client = static::createClient();
 
         /** @var SearchAPIService $search_api_service */

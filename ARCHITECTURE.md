@@ -116,7 +116,7 @@ bash regenerate_and_update.sh  # Rebuild DB schema
 
 # Testing
 ./run_phpunit_tests.sh        # PHPUnit tests
-php bin/phpunit -c app/phpunit.xml.dist
+php vendor/phpunit/phpunit/phpunit
 
 # Console
 php app/console <command>     # Symfony console commands

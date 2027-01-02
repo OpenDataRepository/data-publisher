@@ -76,17 +76,19 @@ configuration".  Regenerating the keys invalidates any tokens already issued.
 
 ### PHPUnit (Backend)
 
-Run all PHPUnit tests:
+Run the PHPUnit tests:
 
-> php bin/phpunit -c app/phpunit.xml.dist
+> php vendor/phpunit/phpunit/phpunit
 
-Run with debug output:
+This runs the unit and functional suites (see tests/README.md for setup, the e2e and legacy suites, and the safety rules).
 
-> DEBUG=APIController php bin/phpunit -c app/phpunit.xml.dist
+Run one suite:
 
-Run a specific test file:
+> php vendor/phpunit/phpunit/phpunit --testsuite unit
 
-> php bin/phpunit -c app/phpunit.xml.dist src/ODR/AdminBundle/Tests/Controller/APIControllerTest.php
+Run a specific test file (a path argument bypasses the default suites):
+
+> php vendor/phpunit/phpunit/phpunit tests/Unit/SmokeTest.php
 
 ### Playwright (Screenshot Regression)
 

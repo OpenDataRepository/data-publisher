@@ -29,6 +29,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 
+#[\PHPUnit\Framework\Attributes\Group('legacy')]
 class CSVImportHelperServiceTest extends WebTestCase
 {
 
@@ -51,7 +52,7 @@ class CSVImportHelperServiceTest extends WebTestCase
      */
     private function runUniquenessChecks($post, $csv_filename)
     {
-        exec('redis-cli flushall');
+        \ODR\Tests\Support\RedisCleaner::flushTestPrefix();   // only the test prefix, never the whole Redis
         $client = static::createClient();
         if ( $client->getContainer()->getParameter('database_name') !== $_ENV['PHPUNIT_TESTING_DB'] )
             $this->markTestSkipped('Wrong database');
